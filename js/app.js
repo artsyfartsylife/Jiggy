@@ -3,7 +3,8 @@ import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps,
 import { loadState, saveState, clearState, freshState, summaries } from './progress.js';
 import { PHOTOS } from './photos.js';
 import { quoteAt } from './quotes.js';
-import { MODES, MODE_NAMES, play as playSound, unlock as unlockSound } from './sound.js';
+import { MODES, MODE_NAMES, play as playSound, unlock as unlockSound, finale, stopFinale } from './sound.js';
+import { praiseAt } from './praise.js';
 
 const $ = (id) => document.getElementById(id);
 const store = (() => { try { localStorage.setItem('jiggy:t', '1'); return localStorage; } catch { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; } })();
@@ -764,8 +765,37 @@ function finish() {
   G.fade = { c: G.placed, t0: performance.now() + 500 };
   G.fx.push({ kind: 'all', t0: performance.now() + 450 });
   setTimeout(() => { if (G && G.complete) showDone(); }, 650);
+  // The reward: a stretch of the Canon and a word of praise over the picture.
+  // Nothing is blocked, so they can look at the picture or move on any time.
+  finale(soundMode);
+  const g = G;
+  setTimeout(() => { if (G === g) showPraise(); }, 700);
   requestDraw();
 }
+
+let praiseTimer = 0;
+function showPraise() {
+  const i = (parseInt(store.getItem('jiggy:praise') || '-1', 10) || 0) + 1;
+  try { store.setItem('jiggy:praise', String(i)); } catch { /* ignore */ }
+  const p = praiseAt(i, G.pz.pieces.length);
+  $('praise-big').textContent = p.big;
+  $('praise-small').textContent = p.small;
+  const el = $('praise');
+  el.classList.remove('out');
+  el.hidden = false;
+  clearTimeout(praiseTimer);
+  praiseTimer = setTimeout(() => hidePraise(), 8000);
+}
+function hidePraise(now) {
+  clearTimeout(praiseTimer);
+  const el = $('praise');
+  if (el.hidden) return;
+  if (now) { el.hidden = true; return; }
+  el.classList.add('out');
+  praiseTimer = setTimeout(() => { el.hidden = true; el.classList.remove('out'); }, 600);
+}
+// Any tap clears the praise early, so the whole picture shows.
+document.addEventListener('pointerdown', () => { if (!$('praise').hidden && !$('praise').classList.contains('out')) hidePraise(); }, true);
 
 function showDone() {
   tray.hidden = true;
@@ -1324,6 +1354,8 @@ $('sound').addEventListener('click', () => {
 function closeGame(show) {
   if (!G) return;
   hideQuote(true);
+  hidePraise(true);
+  stopFinale();
   endTour();
   if (G.drag) G.drag.cv.remove();
   dragLayer.innerHTML = '';
