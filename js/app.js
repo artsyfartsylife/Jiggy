@@ -1,5 +1,5 @@
 // Jiggy: a calm jigsaw puzzle game. Canvas board, DOM tray, no frameworks.
-import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, snaps, pickHint } from './geometry.js';
+import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps, findJoin, seam, clampShift } from './geometry.js';
 import { loadState, saveState, clearState, freshState, summaries } from './progress.js';
 import { PHOTOS } from './photos.js';
 
@@ -29,8 +29,12 @@ function buildHome() {
     card.appendChild(img);
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = pieceCount(n);
+    tag.textContent = n + 1;
     card.appendChild(tag);
+    const pcs = document.createElement('span');
+    pcs.className = 'pcs';
+    pcs.textContent = pieceCount(n) + ' pcs';
+    card.appendChild(pcs);
     cards.set(n, card);
     frag.appendChild(card);
   });
@@ -65,10 +69,10 @@ function refreshCards() {
     } else if (pct > 0) {
       const bar = document.createElement('span');
       bar.className = 'prog';
-      bar.innerHTML = `<i style="width:${pct}%"></i>`;
+      bar.innerHTML = `<i style="width:${Math.max(pct, 2)}%"></i>`;
       card.appendChild(bar);
     }
-    card.setAttribute('aria-label', `Puzzle ${n + 1}, ${pieceCount(n)} pieces` + (pct === 100 ? ', done' : pct > 0 ? `, ${pct}% placed` : ''));
+    card.setAttribute('aria-label', `Puzzle ${n + 1}, ${pieceCount(n)} pieces` + (pct === 100 ? ', done' : pct >= 1 ? `, ${pct}% placed` : pct > 0 ? ', started' : ''));
     const show = filter === 'all' || (filter === 'done' ? pct === 100 : pct > 0 && pct < 100);
     card.hidden = !show;
     if (show) shown++;
@@ -133,7 +137,7 @@ function openPuzzle(n, push) {
     canvases: new Map(), slots: new Map(), flying: new Set(), fx: [], drag: null,
     peek: false, edges: false, complete: false,
     dpr: Math.min(window.devicePixelRatio || 1, 3), k: 1, S: 1, ox: 0, oy: 0, aw: 0, ah: 0, A: null,
-    pointers: new Map(), gesture: null, lastTap: null,
+    pointers: new Map(), gesture: null, lastTap: null, bdrag: null,
   };
   if (push) history.pushState({ jiggy: n }, '');
   document.body.style.overflow = 'hidden';
@@ -387,6 +391,12 @@ function draw(now) {
   } else if (G.placed) {
     ctx.drawImage(G.placed, G.ox, G.oy, bw, bh);
   }
+  if (G.img && !G.complete) {
+    ctx.save();
+    ctx.setTransform(d * S, 0, 0, d * S, d * G.ox, d * G.oy);
+    for (const g of G.st.loose) drawGroup(ctx, g);
+    ctx.restore();
+  }
   if (G.peek && G.img) {
     ctx.globalAlpha = 0.92;
     ctx.drawImage(G.img, G.ox, G.oy, bw, bh);
@@ -394,6 +404,20 @@ function draw(now) {
   }
   drawEffects(ctx, now);
   if (G.fx.length || G.fade) requestDraw();
+}
+
+function drawGroup(ctx, g) {
+  const [dx, dy] = g.t;
+  for (const i of g.m) {
+    const b = G.pz.pieces[i].box;
+    ctx.drawImage(pieceCanvas(i), b.x + dx, b.y + dy, b.w, b.h);
+  }
+}
+
+// The loose group a piece is in, if any.
+function groupOf(i) {
+  for (const g of G.st.loose) if (g.m.includes(i)) return g;
+  return null;
 }
 
 function drawEffects(ctx, now) {
@@ -410,6 +434,8 @@ function drawEffects(ctx, now) {
     if (f.kind === 'all') { sheen(ctx, null, { x: 0, y: 0, w: IMG_W, h: IMG_H }, p, 0.32); return true; }
     const path = G.paths[f.i], box = G.pz.pieces[f.i].box;
     const peak = f.kind === 'place' ? 0.95 : 0.7;
+    const lg = G.st.placed.has(f.i) ? null : groupOf(f.i);
+    if (lg) { ctx.save(); ctx.translate(lg.t[0], lg.t[1]); }
     const a = peak * (p < 0.12 ? p / 0.12 : Math.pow(1 - (p - 0.12) / 0.88, 1.6));
     ctx.save();
     ctx.shadowColor = `rgba(255,226,150,${a})`;
@@ -419,6 +445,7 @@ function drawEffects(ctx, now) {
     ctx.stroke(path);
     ctx.restore();
     if (f.kind === 'place') sheen(ctx, path, box, p, 0.5);
+    if (lg) ctx.restore();
     return true;
   });
   ctx.restore();
@@ -485,17 +512,63 @@ function moveDrag(e) {
 function dropDrag() {
   const dr = G.drag;
   G.drag = null;
-  const p = G.pz.pieces[dr.i];
-  const ix = (dr.at.x - G.A.left - G.ox) / G.S + G.pz.pad;
-  const iy = (dr.at.y - G.A.top - G.oy) / G.S + G.pz.pad;
+  const b = G.pz.pieces[dr.i].box;
   const overTray = dr.fy > tray.getBoundingClientRect().top;
-  if (!overTray && snaps(G.pz, p, ix, iy)) {
-    const to = boardSpot(dr.i);
-    G.flying.add(dr.i);
-    flyTo(dr.cv, dr.at, G.S, to, G.S, 120, () => place(dr.i, dr.cv));
-  } else {
-    returnToTray(dr.i, dr.cv, dr.at, overTray ? trayIndexAt(dr.fx, dr.fy) : -1);
+  if (overTray) {
+    returnToTray(dr.i, dr.cv, dr.at, trayIndexAt(dr.fx, dr.fy));
+    return;
   }
+  // Anywhere on the board: the piece stays where it was let go.
+  dr.cv.remove();
+  removeSlot(dr.i);
+  const g = { t: [(dr.at.x - G.A.left - G.ox) / G.S - b.x, (dr.at.y - G.A.top - G.oy) / G.S - b.y], m: [dr.i] };
+  G.st.loose.push(g);
+  settle(g);
+}
+
+// A group was let go: keep it on the board, then lock it in if it's at its spot,
+// or join it to a loose group holding a neighbour if it's lined up with one.
+function settle(g) {
+  if (!G) return;
+  g.t = clampShift(G.pz, g.m, g.t);
+  if (homeSnaps(G.pz, g.t)) {
+    slide(g, [0, 0], 120, () => {
+      G.st.loose = G.st.loose.filter((o) => o !== g);
+      placeMany(g.m);
+    });
+    return;
+  }
+  const other = findJoin(G.pz, g.m, g.t, G.st.loose.filter((o) => o !== g));
+  if (other) {
+    slide(g, other.t, 120, () => {
+      const glow = seam(G.pz, g.m, other.m);
+      other.m.push(...g.m);
+      G.st.loose = G.st.loose.filter((o) => o !== g && o !== other);
+      G.st.loose.push(other);
+      const now = performance.now();
+      for (const i of glow) G.fx.push({ i, kind: 'touch', t0: now });
+      for (const i of glow) if (g.m.includes(i)) for (const n of neighbors(G.pz, i)) if (G.st.placed.has(n)) G.fx.push({ i: n, kind: 'touch', t0: now });
+      settle(other);
+    });
+    return;
+  }
+  saveState(store, G.pz, G.st);
+  requestDraw();
+}
+
+// Glide a loose group to a new shift on the board.
+function slide(g, to, dur, done) {
+  const from = g.t.slice(), t0 = performance.now(), gg = G, token = {};
+  g.anim = token;
+  const step = (now) => {
+    if (G !== gg || g.anim !== token) return;
+    const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    g.t = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e];
+    requestDraw();
+    if (p < 1) requestAnimationFrame(step);
+    else { g.anim = null; done(); }
+  };
+  requestAnimationFrame(step);
 }
 
 function trayIndexAt(x, y) {
@@ -544,13 +617,22 @@ function place(i, cv) {
   if (!G) return;
   cv.remove();
   G.flying.delete(i);
-  removeSlot(i);
-  G.canvases.delete(i);
-  G.st.placed.add(i);
-  paintPlaced([i]);
+  placeMany([i]);
+}
+
+// Lock pieces into their spots, with the glow and sheen.
+function placeMany(list) {
+  if (!G) return;
   const now = performance.now();
-  G.fx.push({ i, kind: 'place', t0: now });
-  for (const n of neighbors(G.pz, i)) if (G.st.placed.has(n)) G.fx.push({ i: n, kind: 'touch', t0: now + 60 });
+  for (const i of list) {
+    if (G.st.tray.includes(i)) removeSlot(i);
+    G.canvases.delete(i);
+    G.st.placed.add(i);
+    G.fx.push({ i, kind: 'place', t0: now });
+  }
+  paintPlaced(list);
+  const fresh = new Set(list);
+  for (const i of list) for (const n of neighbors(G.pz, i)) if (G.st.placed.has(n) && !fresh.has(n)) G.fx.push({ i: n, kind: 'touch', t0: now + 60 });
   saveState(store, G.pz, G.st);
   $('count').textContent = `${G.st.placed.size}/${G.pz.pieces.length}`;
   if (G.edges && !G.st.tray.some((k) => G.pz.pieces[k].edge)) setEdges(false);
@@ -575,11 +657,21 @@ function showDone() {
 
 // ---------- Hint, preview, edges ----------
 function hint() {
-  if (!G || !G.img || G.complete || G.drag) return;
+  if (!G || !G.img || G.complete || G.drag || G.bdrag) return;
   const free = G.st.tray.filter((k) => !G.flying.has(k));
   const edgeOnly = G.edges ? free.filter((k) => G.pz.pieces[k].edge) : [];
   const choice = pickHint(G.pz, G.st.placed, edgeOnly.length ? edgeOnly : free);
-  if (choice < 0) return;
+  if (choice < 0) {
+    // Nothing left in the tray: send the biggest loose group home instead.
+    const g = G.st.loose.filter((o) => !o.anim).sort((a, b) => b.m.length - a.m.length)[0];
+    if (!g) return;
+    setPeek(false);
+    slide(g, [0, 0], 380, () => {
+      G.st.loose = G.st.loose.filter((o) => o !== g);
+      placeMany(g.m);
+    });
+    return;
+  }
   setPeek(false);
   const el = G.slots.get(choice);
   const b = G.pz.pieces[choice].box;
@@ -619,7 +711,7 @@ function setEdges(on) {
 // ---------- Input ----------
 let trayPress = null;
 tray.addEventListener('pointerdown', (e) => {
-  if (!G || !G.img || G.drag || G.complete) return;
+  if (!G || !G.img || G.drag || G.bdrag || G.complete) return;
   const slot = e.target.closest('.slot');
   trayPress = { id: e.pointerId, x: e.clientX, y: e.clientY, i: slot ? +slot.dataset.i : -1, sl: tray.scrollLeft, mouse: e.pointerType === 'mouse', scrolling: false };
 });
@@ -627,6 +719,7 @@ tray.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointermove', (e) => {
   if (!G) return;
   if (G.drag && e.pointerId === G.drag.id) { moveDrag(e); return; }
+  if (G.bdrag && e.pointerId === G.bdrag.id) { moveBoardDrag(e); return; }
   const tp = trayPress;
   if (tp && e.pointerId === tp.id) {
     const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
@@ -643,16 +736,98 @@ window.addEventListener('pointermove', (e) => {
 function endPointer(e) {
   if (trayPress && e.pointerId === trayPress.id) trayPress = null;
   if (G && G.drag && e.pointerId === G.drag.id) dropDrag();
+  if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 }
 window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', (e) => {
   if (trayPress && e.pointerId === trayPress.id) trayPress = null;
   if (G && G.drag && e.pointerId === G.drag.id) dropDrag();
+  if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 });
+
+// ---------- Moving loose pieces on the board ----------
+const hitCtx = document.createElement('canvas').getContext('2d');
+
+// The loose group under a point on screen, topmost first.
+function groupAt(cx, cy) {
+  const bx = (cx - G.A.left - G.ox) / G.S, by = (cy - G.A.top - G.oy) / G.S;
+  const L = G.st.loose, pz = G.pz;
+  for (let k = L.length - 1; k >= 0; k--) {
+    const g = L[k];
+    for (const i of g.m) if (hitCtx.isPointInPath(G.paths[i], bx - g.t[0], by - g.t[1])) return g;
+  }
+  // A little forgiveness for fingers: the nearest piece whose cell is just under the touch.
+  const m = 0.12 * pz.s;
+  for (let k = L.length - 1; k >= 0; k--) {
+    const g = L[k];
+    for (const i of g.m) {
+      const p = pz.pieces[i], x = bx - g.t[0], y = by - g.t[1];
+      if (x > p.x0 - m && x < p.x0 + pz.cw + m && y > p.y0 - m && y < p.y0 + pz.ch + m) return g;
+    }
+  }
+  return null;
+}
+
+function startBoardDrag(g, e) {
+  g.anim = null;
+  setPeek(false);
+  G.st.loose = G.st.loose.filter((o) => o !== g);
+  G.st.loose.push(g);
+  G.bdrag = { g, id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: g.t.slice(), far: 0, moved: false };
+  requestDraw();
+}
+
+function moveBoardDrag(e) {
+  const bd = G.bdrag;
+  const dx = e.clientX - bd.x0, dy = e.clientY - bd.y0;
+  bd.far = Math.max(bd.far, Math.hypot(dx, dy));
+  if (!bd.moved && bd.far < 4) return;
+  bd.moved = true;
+  bd.fy = e.clientY;
+  // Ease the piece up above the finger as it starts to move, so it stays in view.
+  const lift = Math.max(44, 0.5 * G.pz.ch * G.S + 30) * Math.min(1, bd.far / 30);
+  bd.g.t = [bd.t0[0] + dx / G.S, bd.t0[1] + (dy - lift) / G.S];
+  requestDraw();
+}
+
+function dropBoardDrag(e) {
+  const bd = G.bdrag;
+  G.bdrag = null;
+  if (!bd.moved) { saveState(store, G.pz, G.st); return; }
+  const g = bd.g;
+  if (g.m.length === 1 && e.clientY > tray.getBoundingClientRect().top) {
+    // A single piece dropped on the tray goes back into it.
+    const i = g.m[0];
+    G.st.loose = G.st.loose.filter((o) => o !== g);
+    addToTray(i, trayIndexAt(e.clientX, e.clientY));
+    saveState(store, G.pz, G.st);
+    requestDraw();
+    return;
+  }
+  settle(g);
+}
+
+function addToTray(i, pos) {
+  pos = Math.max(0, Math.min(pos, G.st.tray.length));
+  G.st.tray.splice(pos, 0, i);
+  const el = makeSlot(i);
+  const after = G.st.tray[pos + 1];
+  tray.insertBefore(el, after !== undefined ? G.slots.get(after) || null : null);
+  fillSlot(el);
+}
 
 // Board: pinch to zoom, drag to pan when zoomed, double-tap to zoom in or out.
 area.addEventListener('pointerdown', (e) => {
-  if (!G || G.drag) return;
+  if (!G || G.drag || G.bdrag) return;
+  if (!G.pointers.size && G.img && !G.complete) {
+    const g = groupAt(e.clientX, e.clientY);
+    if (g) {
+      try { area.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      G.lastTap = null;
+      startBoardDrag(g, e);
+      return;
+    }
+  }
   area.setPointerCapture(e.pointerId);
   G.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   startGesture();
@@ -665,7 +840,7 @@ area.addEventListener('pointerdown', (e) => {
   }
 });
 area.addEventListener('pointermove', (e) => {
-  if (!G || !G.pointers.has(e.pointerId) || G.drag) return;
+  if (!G || !G.pointers.has(e.pointerId) || G.drag || G.bdrag) return;
   G.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const gs = G.gesture;
   if (!gs) return;

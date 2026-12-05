@@ -131,6 +131,50 @@ export function snaps(pz, piece, x, y) {
   return snapDistance(pz, piece, x, y) <= SNAP_TOL;
 }
 
+// ---------- Loose pieces ----------
+// A loose group is a set of pieces already joined correctly to each other, lying
+// somewhere on the board. Because they're joined correctly, the whole group is
+// described by one shift `t` = [dx, dy] from where its pieces belong.
+
+// A group lands home when its shift is small enough.
+export function homeSnaps(pz, t) {
+  return Math.hypot(t[0], t[1]) / pz.s <= SNAP_TOL;
+}
+
+// The other loose group this one should join, if any: one holding a true
+// neighbour of one of its pieces, lying at almost the same shift. Nearest wins.
+export function findJoin(pz, members, t, groups) {
+  let best = null, bestD = Infinity;
+  for (const o of groups) {
+    const d = Math.hypot(t[0] - o.t[0], t[1] - o.t[1]) / pz.s;
+    if (d > SNAP_TOL || d >= bestD) continue;
+    const om = new Set(o.m);
+    if (members.some((i) => neighbors(pz, i).some((n) => om.has(n)))) { best = o; bestD = d; }
+  }
+  return best;
+}
+
+// Pairs of pieces, one from each group, that touch once the groups join.
+export function seam(pz, a, b) {
+  const bs = new Set(b), out = [];
+  for (const i of a) for (const n of neighbors(pz, i)) if (bs.has(n)) out.push(i, n);
+  return [...new Set(out)];
+}
+
+// Keep a group's pieces on the board.
+export function clampShift(pz, members, t) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of members) {
+    const p = pz.pieces[i];
+    x0 = Math.min(x0, p.x0); y0 = Math.min(y0, p.y0);
+    x1 = Math.max(x1, p.x0 + pz.cw); y1 = Math.max(y1, p.y0 + pz.ch);
+  }
+  return [
+    Math.min(pz.W - x1, Math.max(-x0, t[0])),
+    Math.min(pz.H - y1, Math.max(-y0, t[1])),
+  ];
+}
+
 // Which tray piece a hint places: one that joins pieces already down,
 // else a corner, else an edge, else the first in the tray.
 export function pickHint(pz, placed, tray) {

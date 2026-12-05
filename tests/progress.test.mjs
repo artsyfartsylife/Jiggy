@@ -66,3 +66,39 @@ test('saving survives a full or blocked storage', () => {
   assert.doesNotThrow(() => saveState(bad, pz, freshState(pz)));
   assert.equal(loadState(bad, pz).tray.length, 56);
 });
+
+test('pieces left loose on the board come back where they were', () => {
+  const store = memStore();
+  const pz = makePuzzle(4, 7, 8);
+  const st = freshState(pz);
+  st.placed.add(3);
+  st.loose = [{ t: [120.04, -40], m: [10, 11] }, { t: [5, 5], m: [30] }];
+  st.tray = st.tray.filter((k) => ![3, 10, 11, 30].includes(k));
+  saveState(store, pz, st);
+  const back = loadState(store, pz);
+  assert.deepEqual(back.loose, [{ t: [120, -40], m: [10, 11] }, { t: [5, 5], m: [30] }]);
+  assert.equal(back.tray.length, 52);
+  assert.ok(!back.tray.includes(10));
+  assert.equal(summaries(store)[4], 2);
+});
+
+test('a puzzle with only loose pieces still counts as started', () => {
+  const store = memStore();
+  const pz = makePuzzle(4, 7, 8);
+  const st = freshState(pz);
+  st.loose = [{ t: [1, 1], m: [0] }];
+  st.tray = st.tray.filter((k) => k !== 0);
+  saveState(store, pz, st);
+  assert.ok(summaries(store)[4] > 0 && summaries(store)[4] < 1);
+});
+
+test('old saves without loose pieces still load', () => {
+  const store = memStore();
+  const pz = makePuzzle(4, 7, 8);
+  store.setItem('jiggy:p:4', JSON.stringify({ n: 56, p: [1, 2], t: [5, 6] }));
+  const back = loadState(store, pz);
+  assert.deepEqual(back.loose, []);
+  assert.equal(back.tray.length, 54);
+  store.setItem('jiggy:p:4', JSON.stringify({ n: 56, p: [1], t: [], l: [{ t: [0, 0], m: [1, 2] }, { t: ['x', 0], m: [3] }, null] }));
+  assert.deepEqual(loadState(store, pz).loose, [{ t: [0, 0], m: [2] }]);
+});

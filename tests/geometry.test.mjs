@@ -172,3 +172,33 @@ test('the photo list has several hundred distinct, credited photos', () => {
     assert.ok(/^[A-Za-z0-9_-]+$/.test(slug), slug);
   }
 });
+
+import { homeSnaps, findJoin, clampShift, seam } from '../js/geometry.js';
+
+test('a loose group locks in only when it is close to its spot', () => {
+  const pz = makePuzzle(9, 7, 8);
+  assert.ok(homeSnaps(pz, [0, 0]));
+  assert.ok(homeSnaps(pz, [0.3 * pz.s, -0.2 * pz.s]));
+  assert.ok(!homeSnaps(pz, [0.6 * pz.s, 0]));
+});
+
+test('loose pieces join only true neighbours that are lined up', () => {
+  const pz = makePuzzle(9, 7, 8);
+  const t = [300, 200];
+  const right = { t: [300 + 0.2 * pz.s, 200], m: [11] }; // piece 10's right-hand neighbour
+  const below = { t: [300, 200 + 0.1 * pz.s], m: [17] }; // piece 10's lower neighbour
+  const stranger = { t: [300, 200], m: [40] };            // lined up but not a neighbour
+  const far = { t: [300 + 1.2 * pz.s, 200], m: [9] };     // a neighbour, but not lined up
+  assert.equal(findJoin(pz, [10], t, [stranger, far]), null);
+  assert.equal(findJoin(pz, [10], t, [right, stranger]), right);
+  assert.equal(findJoin(pz, [10], t, [right, below]), below, 'the closer match wins');
+  assert.deepEqual(seam(pz, [10], [11, 12]).sort((a, b) => a - b), [10, 11]);
+});
+
+test('a loose group is kept on the board', () => {
+  const pz = makePuzzle(9, 7, 8);
+  const [dx, dy] = clampShift(pz, [0], [-500, 99999]);
+  assert.equal(dx + 0, 0);
+  assert.equal(dy + pz.pieces[0].y0 + pz.ch, pz.H);
+  assert.deepEqual(clampShift(pz, [24], [10, -20]), [10, -20]);
+});
