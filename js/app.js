@@ -1072,9 +1072,8 @@ function moveBoardDrag(e) {
   bd.moved = true;
   bd.fx = e.clientX;
   bd.fy = e.clientY;
-  // Ease the piece up above the finger as it starts to move, so it stays in view.
-  const lift = Math.max(44, 0.5 * G.pz.ch * G.S + 30) * Math.min(1, bd.far / 30);
-  bd.g.t = [bd.t0[0] + dx / G.S, bd.t0[1] + (dy - lift) / G.S];
+  // The piece moves with the finger from the point it was touched, with no jump.
+  bd.g.t = [bd.t0[0] + dx / G.S, bd.t0[1] + dy / G.S];
   setXform(bd.cv, bd.from().x, bd.from().y, G.S);
   requestDraw();
 }
