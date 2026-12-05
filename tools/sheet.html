@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Jiggy photo sheet</title>
+<style>
+body{margin:0;background:#111;color:#fff;font:11px system-ui}
+.g{display:grid;grid-template-columns:repeat(auto-fill,112px);gap:3px;padding:3px}
+.c{position:relative;width:112px;height:140px;background:#222}
+.c img{width:100%;height:100%;object-fit:cover;display:block}
+.c b{position:absolute;left:2px;top:2px;background:#000c;padding:0 3px;border-radius:3px}
+</style></head><body><div class="g" id="g"></div>
+<script type="module">
+// Dev tool: a dense contact sheet of the photo list, for weeding out dull photos.
+import { PHOTOS } from '../js/photos.js';
+const q = new URLSearchParams(location.search);
+const from = +(q.get('from') || 0), n = +(q.get('n') || 120);
+const g = document.getElementById('g');
+PHOTOS.slice(from, from + n).forEach(([id], k) => {
+  const d = document.createElement('div'); d.className = 'c';
+  d.innerHTML = `<img src="https://picsum.photos/id/${id}/112/140"><b>${from + k}</b>`;
+  g.appendChild(d);
+});
+</script></body></html>

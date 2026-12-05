@@ -68,6 +68,7 @@ function refreshCards() {
       bar.innerHTML = `<i style="width:${pct}%"></i>`;
       card.appendChild(bar);
     }
+    card.setAttribute('aria-label', `Puzzle ${n + 1}, ${pieceCount(n)} pieces` + (pct === 100 ? ', done' : pct > 0 ? `, ${pct}% placed` : ''));
     const show = filter === 'all' || (filter === 'done' ? pct === 100 : pct > 0 && pct < 100);
     card.hidden = !show;
     if (show) shown++;
@@ -137,6 +138,7 @@ function openPuzzle(n, push) {
   if (push) history.pushState({ jiggy: n }, '');
   document.body.style.overflow = 'hidden';
   $('game').hidden = false;
+  $('home').inert = true;
   $('done').hidden = true;
   tray.hidden = false;
   tray.classList.remove('edges');
@@ -286,6 +288,8 @@ function makeSlot(i) {
   const el = document.createElement('div');
   el.className = 'slot' + (G.pz.pieces[i].edge ? '' : ' mid');
   el.dataset.i = i;
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', 'Puzzle piece');
   G.slots.set(i, el);
   io.observe(el);
   return el;
@@ -747,6 +751,7 @@ function closeGame(show) {
   trayPress = null;
   if (show) {
     $('game').hidden = true;
+    $('home').inert = false;
     document.body.style.overflow = '';
     refreshCards();
     if (pendingReload) location.reload();
