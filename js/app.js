@@ -771,7 +771,13 @@ if ('serviceWorker' in navigator) {
     if (G) pendingReload = true;
     else location.reload();
   });
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // Look for a new version on launch and whenever the app comes back to the front.
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  }).catch(() => {});
 }
 
 buildHome();
