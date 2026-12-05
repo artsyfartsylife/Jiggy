@@ -1206,7 +1206,7 @@ let tour = null;
 function maybeTour() {
   if (!G || tour) return;
   const seen = parseInt(store.getItem('jiggy:tour') || '0', 10) || 0;
-  if (seen >= TOUR_TIMES) return;
+  if (seen >= TOUR_TIMES && !/[?&]tour\b/.test(location.search)) return;
   try { store.setItem('jiggy:tour', String(seen + 1)); } catch { /* ignore */ }
   const steps = TIPS.filter(([id]) => !(id === 'tray' && (G.complete || tray.hidden)));
   tour = { steps, k: -1, timer: 0, at: 0, g: G };
