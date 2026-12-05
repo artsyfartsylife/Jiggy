@@ -31,7 +31,14 @@ export function loadState(store, pz) {
   for (const i of raw.t) {
     if (ok(i) && !seen.has(i)) { tray.push(i); seen.add(i); }
   }
-  for (let i = 0; i < n; i++) if (!seen.has(i)) tray.push(i);
+  // A piece that is nowhere in the save was on its way into its spot when an old
+  // version of the game failed to record it (a sound error stopped it halfway).
+  // A few such pieces go where they were going; a save missing many is damaged,
+  // so those pieces go back to the tray instead.
+  const missing = [];
+  for (let i = 0; i < n; i++) if (!seen.has(i)) missing.push(i);
+  if (missing.length <= Math.max(4, Math.round(n * 0.15))) missing.forEach((i) => placed.add(i));
+  else tray.push(...missing);
   return { placed, tray, loose };
 }
 

@@ -733,19 +733,26 @@ function place(i, cv) {
 // Lock pieces into their spots, with the glow and sheen.
 function placeMany(list) {
   if (!G) return;
-  playSound(soundMode, G.st.placed.size);
-  const now = performance.now();
+  const step = G.st.placed.size;
+  // Record the pieces as placed and save first, so nothing below can lose them.
   for (const i of list) {
-    if (G.st.tray.includes(i)) removeSlot(i);
-    G.canvases.delete(i);
+    const k = G.st.tray.indexOf(i);
+    if (k >= 0) G.st.tray.splice(k, 1);
     G.st.placed.add(i);
-    G.fx.push({ i, kind: 'place', t0: now });
   }
-  paintPlaced(list);
-  const fresh = new Set(list);
-  for (const i of list) for (const n of neighbors(G.pz, i)) if (G.st.placed.has(n) && !fresh.has(n)) G.fx.push({ i: n, kind: 'touch', t0: now + 60 });
+  G.st.loose = G.st.loose.filter((o) => !o.m.some((i) => G.st.placed.has(i)));
   saveState(store, G.pz, G.st);
   $('count').textContent = `${G.st.placed.size}/${G.pz.pieces.length}`;
+  const now = performance.now();
+  for (const i of list) {
+    if (G.slots.has(i)) removeSlot(i);
+    G.canvases.delete(i);
+    G.fx.push({ i, kind: 'place', t0: now });
+  }
+  try { paintPlaced(list); } catch { /* drawn again on the next open */ }
+  const fresh = new Set(list);
+  for (const i of list) for (const n of neighbors(G.pz, i)) if (G.st.placed.has(n) && !fresh.has(n)) G.fx.push({ i: n, kind: 'touch', t0: now + 60 });
+  playSound(soundMode, step);
   if (G.edges && !G.st.tray.some((k) => G.pz.pieces[k].edge)) setEdges(false);
   requestDraw();
   if (G.st.placed.size === G.pz.pieces.length) finish();
@@ -1156,6 +1163,11 @@ $('again').addEventListener('click', () => {
   openPuzzle(G.n, false);
 });
 window.addEventListener('popstate', () => { if (G) closeGame(true); });
+// Save again whenever the app goes into the background or the page is left,
+// so an update or iOS closing the app can never cost a move.
+const saveNow = () => { if (G && G.st) saveState(store, G.pz, G.st); };
+window.addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 // Re-measure whenever the play area changes size, including after the phone is
 // turned and turned back (iOS can report the old size on the first resize event).
 function relayout() {

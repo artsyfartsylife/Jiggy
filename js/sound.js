@@ -71,10 +71,11 @@ function note(midi, at, vol, len) {
     // Let it ring, then fade out gently so notes never pile up.
     g.gain.setValueAtTime(vol, at + len);
     g.gain.exponentialRampToValueAtTime(0.0001, at + len + 0.6);
-    src.stop(at + len + 0.7);
   }
   src.connect(g).connect(out);
+  // A sound can only be told when to stop after it has been told when to start.
   src.start(at);
+  if (len) src.stop(at + len + 0.7);
 }
 
 // Pachelbel's Canon in D. The ground bass moves one note per placement
@@ -90,14 +91,19 @@ const STEPS = [
 ];
 export const CANON_STEPS = STEPS.length;
 
+// Sound must never get in the way of the game, so any trouble here is ignored.
 export function play(mode, step = 0) {
+  try { playNotes(mode, step); } catch { /* no sound this time */ }
+}
+
+function playNotes(mode, step) {
   if (mode === 'off') return;
   const c = audio();
   if (!c) return;
   if (c.state !== 'running') c.resume().catch(() => {});
   if (!buffers.size) {
     // First sound: wait for the notes to arrive, then play it.
-    load().then(() => { if (buffers.size) play(mode, step); });
+    load().then(() => { if (buffers.size) play(mode, step); }).catch(() => {});
     return;
   }
   const t = c.currentTime + 0.02;

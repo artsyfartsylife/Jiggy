@@ -1,5 +1,5 @@
 // Jiggy service worker. Bump VERSION on every deploy.
-const VERSION = 'jiggy-v16';
+const VERSION = 'jiggy-v17';
 const IMG_CACHE = 'jiggy-img-1';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',

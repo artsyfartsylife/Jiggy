@@ -38,7 +38,23 @@ test('a broken or mismatched save starts the puzzle fresh instead of failing', (
   assert.equal(loadState(store, pz).placed.size, 0);
 });
 
-test('a save missing tray pieces gets them back, and placed pieces never sit in the tray', () => {
+test('a few pieces missing from a save were on their way home, so they come back placed', () => {
+  const store = memStore();
+  const pz = makePuzzle(888, 7, 9);
+  const st = freshState(pz);
+  // Four pieces dropped on their spots, lost by the old sound error before they were recorded.
+  const lost = st.tray.slice(0, 4);
+  st.tray = st.tray.slice(4);
+  st.loose = [{ t: [5, 5], m: [st.tray.pop()] }];
+  saveState(store, pz, st);
+  const back = loadState(store, pz);
+  assert.deepEqual([...back.placed].sort((a, b) => a - b), [...lost].sort((a, b) => a - b));
+  assert.equal(back.loose.length, 1);
+  assert.equal(back.tray.length, 63 - 5);
+  assert.equal(back.placed.size + back.tray.length + back.loose[0].m.length, 63);
+});
+
+test('a badly damaged save puts its missing pieces back in the tray, not on the board', () => {
   const store = memStore();
   const pz = makePuzzle(4, 7, 8);
   store.setItem('jiggy:p:4', JSON.stringify({ n: 56, p: [0, 1, 99, -1, 'x'], t: [1, 2, 2, 5] }));
