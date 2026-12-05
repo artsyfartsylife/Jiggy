@@ -236,6 +236,8 @@ function paintPlaced(list) {
   ctx.restore();
 }
 
+const HALO = 0.05; // rim width, as a share of the piece size (half of it shows)
+
 function pieceCanvas(i) {
   let cv = G.canvases.get(i);
   if (cv) return cv;
@@ -251,6 +253,13 @@ function pieceCanvas(i) {
   ctx.shadowOffsetY = 0.018 * b.w * rs;
   ctx.fillStyle = '#000';
   ctx.fill(path);
+  ctx.restore();
+  // A faint light rim just outside the cut, so dark pieces stand out on a dark background.
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = HALO * G.pz.s;
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.stroke(path);
   ctx.restore();
   ctx.save();
   ctx.clip(path);
@@ -396,7 +405,7 @@ function draw(now) {
   if (G.img && !G.complete) {
     ctx.save();
     ctx.setTransform(d * S, 0, 0, d * S, d * G.ox, d * G.oy);
-    for (const g of G.st.loose) drawGroup(ctx, g);
+    for (const g of G.st.loose) if (!g.lifted) drawGroup(ctx, g);
     ctx.restore();
   }
   if (G.peek && G.img) {
@@ -408,12 +417,47 @@ function draw(now) {
   if (G.fx.length || G.fade) requestDraw();
 }
 
-function drawGroup(ctx, g) {
-  const [dx, dy] = g.t;
+// Each piece's light rim shows only around the group's outside: the pieces are
+// drawn once, then their bodies again on top so no rim crosses a joined seam.
+function drawGroup(ctx, g, dx = g.t[0], dy = g.t[1]) {
   for (const i of g.m) {
     const b = G.pz.pieces[i].box;
     ctx.drawImage(pieceCanvas(i), b.x + dx, b.y + dy, b.w, b.h);
   }
+  if (g.m.length < 2) return;
+  for (const i of g.m) {
+    const b = G.pz.pieces[i].box;
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.clip(G.paths[i]);
+    ctx.drawImage(pieceCanvas(i), b.x, b.y, b.w, b.h);
+    ctx.restore();
+  }
+}
+
+// A group drawn onto its own canvas, so it can be dragged above everything else.
+function groupCanvas(g) {
+  if (g.m.length === 1) {
+    const i = g.m[0], b = G.pz.pieces[i].box, cv = pieceCanvas(i);
+    cv.style.width = b.w + 'px';
+    cv.style.height = b.h + 'px';
+    return { cv, x0: b.x, y0: b.y };
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of g.m) {
+    const b = G.pz.pieces[i].box;
+    x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+  }
+  const rs = G.rs, cv = document.createElement('canvas');
+  cv.width = Math.ceil((x1 - x0) * rs);
+  cv.height = Math.ceil((y1 - y0) * rs);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(rs, 0, 0, rs, -x0 * rs, -y0 * rs);
+  drawGroup(ctx, g, 0, 0);
+  cv.style.width = (x1 - x0) + 'px';
+  cv.style.height = (y1 - y0) + 'px';
+  return { cv, x0, y0 };
 }
 
 // The loose group a piece is in, if any.
@@ -473,6 +517,25 @@ function sheen(ctx, path, b, p, alpha) {
 }
 
 // ---------- Dragging pieces ----------
+// Anything let go below this line goes back into the tray.
+function trayTop() {
+  return (bar.hidden ? tray : bar).getBoundingClientRect().top;
+}
+
+// Keep a group inside the part of the board you can see.
+function keepInView(g) {
+  const pz = G.pz, S = G.S;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of g.m) {
+    const p = pz.pieces[i];
+    x0 = Math.min(x0, p.x0); y0 = Math.min(y0, p.y0);
+    x1 = Math.max(x1, p.x0 + pz.cw); y1 = Math.max(y1, p.y0 + pz.ch);
+  }
+  const vx0 = Math.max(0, -G.ox / S), vy0 = Math.max(0, -G.oy / S);
+  const vx1 = Math.min(pz.W, (G.aw - G.ox) / S), vy1 = Math.min(pz.H, (G.ah - G.oy) / S);
+  const fit = (t, a, b, lo, hi) => (b - a > hi - lo ? t : Math.min(hi - b, Math.max(lo - a, t)));
+  g.t = [fit(g.t[0], x0, x1, vx0, vx1), fit(g.t[1], y0, y1, vy0, vy1)];
+}
 function setXform(cv, x, y, s) {
   cv.style.transform = `translate3d(${x}px,${y}px,0) scale(${s})`;
 }
@@ -532,7 +595,7 @@ function dropDrag() {
   const dr = G.drag;
   G.drag = null;
   const b = G.pz.pieces[dr.i].box;
-  const overTray = dr.fy > tray.getBoundingClientRect().top;
+  const overTray = dr.fy > trayTop();
   if (overTray) {
     // A touch that barely moved puts the piece back where it was.
     returnToTray(dr.i, dr.cv, dr.at, dr.far < 10 ? dr.pos : trayIndexAt(dr.fx, dr.fy));
@@ -542,6 +605,7 @@ function dropDrag() {
   dr.cv.remove();
   removeSlot(dr.i);
   const g = { t: [(dr.at.x - G.A.left - G.ox) / G.S - b.x, (dr.at.y - G.A.top - G.oy) / G.S - b.y], m: [dr.i] };
+  keepInView(g);
   G.st.loose.push(g);
   settle(g);
 }
@@ -870,7 +934,9 @@ function startBoardDrag(g, e) {
   setPeek(false);
   G.st.loose = G.st.loose.filter((o) => o !== g);
   G.st.loose.push(g);
-  G.bdrag = { g, id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: g.t.slice(), far: 0, moved: false };
+  const bd = { g, id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: g.t.slice(), far: 0, moved: false };
+  bd.from = () => ({ x: G.A.left + G.ox + (bd.x0b + g.t[0]) * G.S, y: G.A.top + G.oy + (bd.y0b + g.t[1]) * G.S });
+  G.bdrag = bd;
   requestDraw();
 }
 
@@ -879,11 +945,19 @@ function moveBoardDrag(e) {
   const dx = e.clientX - bd.x0, dy = e.clientY - bd.y0;
   bd.far = Math.max(bd.far, Math.hypot(dx, dy));
   if (!bd.moved && bd.far < 4) return;
+  if (!bd.moved) {
+    // Lift the group off the board onto its own layer, above the tray and everything else.
+    const gc = groupCanvas(bd.g);
+    bd.cv = gc.cv; bd.x0b = gc.x0; bd.y0b = gc.y0;
+    dragLayer.appendChild(bd.cv);
+    bd.g.lifted = true;
+  }
   bd.moved = true;
   bd.fy = e.clientY;
   // Ease the piece up above the finger as it starts to move, so it stays in view.
   const lift = Math.max(44, 0.5 * G.pz.ch * G.S + 30) * Math.min(1, bd.far / 30);
   bd.g.t = [bd.t0[0] + dx / G.S, bd.t0[1] + (dy - lift) / G.S];
+  setXform(bd.cv, bd.from().x, bd.from().y, G.S);
   requestDraw();
 }
 
@@ -892,15 +966,23 @@ function dropBoardDrag(e) {
   G.bdrag = null;
   if (!bd.moved) { saveState(store, G.pz, G.st); return; }
   const g = bd.g;
-  if (g.m.length === 1 && e.clientY > tray.getBoundingClientRect().top) {
-    // A single piece dropped on the tray goes back into it.
+  g.lifted = false;
+  if (g.m.length === 1 && e.clientY > trayTop()) {
+    // A single piece dropped on the tray flies back into it, where you can see it land.
     const i = g.m[0];
     G.st.loose = G.st.loose.filter((o) => o !== g);
-    addToTray(i, trayIndexAt(e.clientX, e.clientY));
+    const pos = Math.max(0, Math.min(trayIndexAt(e.clientX, e.clientY), G.st.tray.length));
+    G.st.tray.splice(pos, 0, i);
+    const el = makeSlot(i);
+    const after = G.st.tray[pos + 1];
+    tray.insertBefore(el, after !== undefined ? G.slots.get(after) || null : null);
+    returnToTray(i, bd.cv, bd.from(), -1);
     saveState(store, G.pz, G.st);
     requestDraw();
     return;
   }
+  bd.cv.remove();
+  keepInView(g);
   settle(g);
 }
 
