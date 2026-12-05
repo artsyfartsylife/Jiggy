@@ -1,5 +1,5 @@
 // Jiggy service worker. Bump VERSION on every deploy.
-const VERSION = 'jiggy-v4';
+const VERSION = 'jiggy-v5';
 const IMG_CACHE = 'jiggy-img-1';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
@@ -10,7 +10,13 @@ const SHELL = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(VERSION)
-      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      // Fetch each file with the version in the query so a stale copy on the CDN
+      // can't sneak into the new cache, then store it under its plain address.
+      .then((c) => Promise.all(SHELL.map(async (u) => {
+        const res = await fetch(u + (u.includes('?') ? '&' : '?') + 'v=' + VERSION, { cache: 'reload' });
+        if (!res.ok) throw new Error('precache ' + u + ' ' + res.status);
+        await c.put(u, res);
+      })))
       .then(() => self.skipWaiting()),
   );
 });
