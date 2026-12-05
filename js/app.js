@@ -112,6 +112,7 @@ const board = $('board');
 const bctx = board.getContext('2d');
 const area = $('area');
 const tray = $('tray');
+const bar = $('traybar');
 const dragLayer = $('drag');
 
 function toPath(cmds) {
@@ -145,6 +146,7 @@ function openPuzzle(n, push) {
   $('home').inert = true;
   $('done').hidden = true;
   tray.hidden = false;
+  bar.hidden = false;
   tray.classList.remove('edges');
   $('edges').classList.remove('on');
   $('peek').classList.remove('on');
@@ -476,9 +478,9 @@ function setXform(cv, x, y, s) {
 }
 
 // Where a dragged piece sits: its cell centre a little above the finger.
-function dragSpot(fx, fy) {
+function dragSpot(fx, fy, f) {
   const pz = G.pz, S = G.S;
-  const lift = Math.max(44, 0.5 * pz.ch * S + 30);
+  const lift = Math.max(44, 0.5 * pz.ch * S + 30) * (f === undefined ? 1 : f);
   return { x: fx - (pz.pad + pz.cw / 2) * S, y: fy - lift - (pz.pad + pz.ch / 2) * S };
 }
 
@@ -489,24 +491,41 @@ function boardSpot(i) {
 
 function pickUp(i, e) {
   setPeek(false);
-  // The slot is hidden, not removed: iOS keeps sending this touch to the node it started on.
+  // The slot keeps its space but goes invisible: iOS keeps sending this touch to the
+  // node it started on, and the row doesn't shuffle under the finger.
   const el = G.slots.get(i);
-  if (el) el.hidden = true;
+  if (el) el.classList.add('lifted');
   const pos = G.st.tray.indexOf(i);
   const cv = pieceCanvas(i);
   cv.style.width = G.pz.pieces[i].box.w + 'px';
   cv.style.height = G.pz.pieces[i].box.h + 'px';
   dragLayer.appendChild(cv);
-  G.drag = { i, id: e.pointerId, cv, pos, at: dragSpot(e.clientX, e.clientY), fx: e.clientX, fy: e.clientY };
+  const t0 = performance.now();
+  G.drag = { i, id: e.pointerId, cv, pos, t0, x0: e.clientX, y0: e.clientY, far: 0, at: dragSpot(e.clientX, e.clientY, 0), fx: e.clientX, fy: e.clientY };
   setXform(cv, G.drag.at.x, G.drag.at.y, G.S);
+  // The piece starts under the finger and floats up above it, so it's never hidden.
+  const dr = G.drag;
+  const rise = () => {
+    if (!G || G.drag !== dr) return;
+    placeDrag(dr);
+    if (performance.now() - dr.t0 < LIFT_MS) requestAnimationFrame(rise);
+  };
+  requestAnimationFrame(rise);
+}
+
+const LIFT_MS = 140;
+function placeDrag(dr) {
+  const p = Math.min(1, (performance.now() - dr.t0) / LIFT_MS);
+  dr.at = dragSpot(dr.fx, dr.fy, 1 - Math.pow(1 - p, 3));
+  setXform(dr.cv, dr.at.x, dr.at.y, G.S);
 }
 
 function moveDrag(e) {
   const dr = G.drag;
   dr.fx = e.clientX;
   dr.fy = e.clientY;
-  dr.at = dragSpot(e.clientX, e.clientY);
-  setXform(dr.cv, dr.at.x, dr.at.y, G.S);
+  dr.far = Math.max(dr.far, Math.hypot(e.clientX - dr.x0, e.clientY - dr.y0));
+  placeDrag(dr);
 }
 
 function dropDrag() {
@@ -515,7 +534,8 @@ function dropDrag() {
   const b = G.pz.pieces[dr.i].box;
   const overTray = dr.fy > tray.getBoundingClientRect().top;
   if (overTray) {
-    returnToTray(dr.i, dr.cv, dr.at, trayIndexAt(dr.fx, dr.fy));
+    // A touch that barely moved puts the piece back where it was.
+    returnToTray(dr.i, dr.cv, dr.at, dr.far < 10 ? dr.pos : trayIndexAt(dr.fx, dr.fy));
     return;
   }
   // Anywhere on the board: the piece stays where it was let go.
@@ -588,6 +608,7 @@ function returnToTray(i, cv, from, pos) {
   const el = pos >= 0 ? moveSlot(i, pos) : G.slots.get(i);
   G.flying.add(i);
   el.hidden = false;
+  el.classList.remove('lifted');
   const sr = el.getBoundingClientRect();
   const b = G.pz.pieces[i].box;
   const to = { x: sr.left + (sr.width - b.w * G.ts) / 2, y: sr.top + (sr.height - b.h * G.ts) / 2 };
@@ -651,6 +672,7 @@ function finish() {
 
 function showDone() {
   tray.hidden = true;
+  bar.hidden = true;
   setEdges(false);
   $('done').hidden = false;
 }
@@ -710,10 +732,31 @@ function setEdges(on) {
 
 // ---------- Input ----------
 let trayPress = null;
+let glide = 0;
+
+// Is the touch on the piece itself (with a little give), or on the space around it?
+function onPiece(slot, x, y) {
+  const i = +slot.dataset.i, p = G.pz.pieces[i], b = p.box, ts = G.ts, pz = G.pz;
+  const sr = slot.getBoundingClientRect();
+  const px = b.x + (x - (sr.left + (sr.width - b.w * ts) / 2)) / ts;
+  const py = b.y + (y - (sr.top + (sr.height - b.h * ts) / 2)) / ts;
+  const give = 0.18 * pz.s;
+  if (px > p.x0 - give && px < p.x0 + pz.cw + give && py > p.y0 - give && py < p.y0 + pz.ch + give) return true;
+  return hitCtx.isPointInPath(G.paths[i], px, py);
+}
+
+// A touch on a piece picks it up at once. A swipe on the space between pieces,
+// or on the bar above the tray, slides the row.
 tray.addEventListener('pointerdown', (e) => {
   if (!G || !G.img || G.drag || G.bdrag || G.complete) return;
+  cancelAnimationFrame(glide);
   const slot = e.target.closest('.slot');
-  trayPress = { id: e.pointerId, x: e.clientX, y: e.clientY, i: slot ? +slot.dataset.i : -1, sl: tray.scrollLeft, mouse: e.pointerType === 'mouse', scrolling: false };
+  if (slot && !slot.classList.contains('lifted') && slot.firstChild && !G.flying.has(+slot.dataset.i) && onPiece(slot, e.clientX, e.clientY)) {
+    e.preventDefault();
+    pickUp(+slot.dataset.i, e);
+    return;
+  }
+  trayPress = { id: e.pointerId, x: e.clientX, sl: tray.scrollLeft, trail: [[performance.now(), e.clientX]] };
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -722,19 +765,73 @@ window.addEventListener('pointermove', (e) => {
   if (G.bdrag && e.pointerId === G.bdrag.id) { moveBoardDrag(e); return; }
   const tp = trayPress;
   if (tp && e.pointerId === tp.id) {
-    const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
-    if (tp.scrolling) { tray.scrollLeft = tp.sl - dx; return; }
-    if (tp.i >= 0 && -dy > 7 && -dy > Math.abs(dx) * 0.9) {
-      trayPress = null;
-      pickUp(tp.i, e);
-    } else if (tp.mouse && Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) {
-      tp.scrolling = true;
-    }
+    tray.scrollLeft = tp.sl - (e.clientX - tp.x);
+    tp.trail.push([performance.now(), e.clientX]);
+    if (tp.trail.length > 6) tp.trail.shift();
   }
 }, { passive: true });
 
+// Let a swipe carry on a little after the finger lifts.
+function coast(tp) {
+  const now = performance.now();
+  const recent = tp.trail.filter(([t]) => now - t < 100);
+  if (recent.length < 2) return;
+  const [t1, x1] = recent[0], [t2, x2] = recent[recent.length - 1];
+  let v = t2 > t1 ? -(x2 - x1) / (t2 - t1) : 0;
+  let last = now;
+  const step = (t) => {
+    const dt = Math.min(32, t - last);
+    last = t;
+    tray.scrollLeft += v * dt;
+    v *= Math.pow(0.994, dt);
+    if (Math.abs(v) > 0.03) glide = requestAnimationFrame(step);
+  };
+  if (Math.abs(v) > 0.1) glide = requestAnimationFrame(step);
+}
+
+// ---------- The bar above the tray: shows where you are in the row, drag it to slide ----------
+const thumb = bar.querySelector('.thumb');
+const INSET = 16;
+function barGeom() {
+  const track = bar.clientWidth - 2 * INSET;
+  const sw = tray.scrollWidth, cw = tray.clientWidth;
+  const tw = Math.max(44, Math.min(track, track * (cw / Math.max(sw, 1))));
+  return { track, tw, max: Math.max(0, sw - cw) };
+}
+function updateBar() {
+  if (bar.hidden) return;
+  const { track, tw, max } = barGeom();
+  thumb.style.width = tw + 'px';
+  thumb.style.transform = `translateX(${max ? (tray.scrollLeft / max) * (track - tw) : 0}px)`;
+  bar.style.opacity = max ? '1' : '0.4';
+}
+let barRaf = 0;
+const queueBar = () => { if (!barRaf) barRaf = requestAnimationFrame(() => { barRaf = 0; updateBar(); }); };
+tray.addEventListener('scroll', queueBar, { passive: true });
+new MutationObserver(queueBar).observe(tray, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+window.addEventListener('resize', queueBar);
+
+let barPress = null;
+function barSeek(x) {
+  const { track, tw, max } = barGeom();
+  const r = bar.getBoundingClientRect();
+  const p = Math.max(0, Math.min(1, (x - r.left - INSET - tw / 2) / Math.max(1, track - tw)));
+  tray.scrollLeft = p * max;
+}
+bar.addEventListener('pointerdown', (e) => {
+  if (!G || G.drag || G.bdrag) return;
+  cancelAnimationFrame(glide);
+  barPress = e.pointerId;
+  try { bar.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  barSeek(e.clientX);
+});
+bar.addEventListener('pointermove', (e) => { if (barPress === e.pointerId) barSeek(e.clientX); });
+const barUp = (e) => { if (barPress === e.pointerId) barPress = null; };
+bar.addEventListener('pointerup', barUp);
+bar.addEventListener('pointercancel', barUp);
+
 function endPointer(e) {
-  if (trayPress && e.pointerId === trayPress.id) trayPress = null;
+  if (trayPress && e.pointerId === trayPress.id) { coast(trayPress); trayPress = null; }
   if (G && G.drag && e.pointerId === G.drag.id) dropDrag();
   if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 }
