@@ -284,12 +284,15 @@ function buildTray() {
   tray.scrollLeft = 0;
 }
 
+// Test aid: with ?debug in the address, tray pieces are labelled with their number.
+const DEBUG = new URLSearchParams(location.search).has('debug');
+
 function makeSlot(i) {
   const el = document.createElement('div');
   el.className = 'slot' + (G.pz.pieces[i].edge ? '' : ' mid');
   el.dataset.i = i;
   el.setAttribute('role', 'img');
-  el.setAttribute('aria-label', 'Puzzle piece');
+  el.setAttribute('aria-label', DEBUG ? 'Puzzle piece ' + i : 'Puzzle piece');
   G.slots.set(i, el);
   io.observe(el);
   return el;
