@@ -1,5 +1,5 @@
 // Jiggy service worker. Bump VERSION on every deploy.
-const VERSION = 'jiggy-v6';
+const VERSION = 'jiggy-v7';
 const IMG_CACHE = 'jiggy-img-1';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
@@ -26,7 +26,9 @@ self.addEventListener('activate', (e) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== IMG_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
-      .then(() => { precache().catch(() => {}); }),
+      // Give the offline copy a few seconds to fill, but never let it hold things up.
+      .then(() => Promise.race([precache(), new Promise((r) => setTimeout(r, 8000))]))
+      .catch(() => {}),
   );
 });
 
