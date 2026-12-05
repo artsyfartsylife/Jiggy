@@ -150,6 +150,7 @@ function openPuzzle(n, push) {
   tray.classList.remove('edges');
   $('edges').classList.remove('on');
   $('peek').classList.remove('on');
+  $('ghost').classList.toggle('on', ghostOn);
   $('count').textContent = `${st.placed.size}/${pz.pieces.length}`;
   tray.innerHTML = '';
   layout(true);
@@ -399,8 +400,14 @@ function draw(now) {
       ctx.globalAlpha = 1;
       if (p >= 1) G.fade = null;
     }
-  } else if (G.placed) {
-    ctx.drawImage(G.placed, G.ox, G.oy, bw, bh);
+  } else {
+    // The faint picture under the pieces, when that view is on.
+    if (ghostOn && G.img) {
+      ctx.globalAlpha = GHOST_ALPHA;
+      ctx.drawImage(G.img, G.ox, G.oy, bw, bh);
+      ctx.globalAlpha = 1;
+    }
+    if (G.placed) ctx.drawImage(G.placed, G.ox, G.oy, bw, bh);
   }
   if (G.img && !G.complete) {
     ctx.save();
@@ -540,11 +547,20 @@ function setXform(cv, x, y, s) {
   cv.style.transform = `translate3d(${x}px,${y}px,0) scale(${s})`;
 }
 
-// Where a dragged piece sits: its cell centre a little above the finger.
-function dragSpot(fx, fy, f) {
-  const pz = G.pz, S = G.S;
-  const lift = Math.max(44, 0.5 * pz.ch * S + 30) * (f === undefined ? 1 : f);
-  return { x: fx - (pz.pad + pz.cw / 2) * S, y: fy - lift - (pz.pad + pz.ch / 2) * S };
+// Where a dragged piece sits, drawn at scale s: its cell centre a little above the finger.
+function dragSpot(fx, fy, f, s = G.S) {
+  const pz = G.pz;
+  const lift = Math.max(44, 0.5 * pz.ch * s + 30) * (f === undefined ? 1 : f);
+  return { x: fx - (pz.pad + pz.cw / 2) * s, y: fy - lift - (pz.pad + pz.ch / 2) * s };
+}
+
+// A held tray piece is shown a bit bigger so its picture is easy to see. It shrinks
+// back to board size as the finger moves up from the tray toward the puzzle.
+const GROW = 1.3, SHRINK_PX = 140;
+function heldScale(fy) {
+  const k = Math.max(0, Math.min(1, 1 - (trayTop() - fy) / SHRINK_PX));
+  const e = k * k * (3 - 2 * k);
+  return G.S * (1 + (GROW - 1) * e);
 }
 
 function boardSpot(i) {
@@ -564,9 +580,11 @@ function pickUp(i, e) {
   cv.style.height = G.pz.pieces[i].box.h + 'px';
   dragLayer.appendChild(cv);
   const t0 = performance.now();
-  G.drag = { i, id: e.pointerId, cv, pos, t0, x0: e.clientX, y0: e.clientY, far: 0, at: dragSpot(e.clientX, e.clientY, 0), fx: e.clientX, fy: e.clientY };
-  setXform(cv, G.drag.at.x, G.drag.at.y, G.S);
-  // The piece starts under the finger and floats up above it, so it's never hidden.
+  const x0 = e.x0 ?? e.clientX, y0 = e.y0 ?? e.clientY;
+  G.drag = { i, id: e.pointerId, cv, pos, t0, x0, y0, far: 0, fx: e.clientX, fy: e.clientY, s: G.ts };
+  G.drag.at = dragSpot(e.clientX, e.clientY, 0, G.ts);
+  setXform(cv, G.drag.at.x, G.drag.at.y, G.ts);
+  // The piece starts at tray size under the finger, then grows and floats up above it.
   const dr = G.drag;
   const rise = () => {
     if (!G || G.drag !== dr) return;
@@ -576,11 +594,13 @@ function pickUp(i, e) {
   requestAnimationFrame(rise);
 }
 
-const LIFT_MS = 140;
+const LIFT_MS = 160;
 function placeDrag(dr) {
   const p = Math.min(1, (performance.now() - dr.t0) / LIFT_MS);
-  dr.at = dragSpot(dr.fx, dr.fy, 1 - Math.pow(1 - p, 3));
-  setXform(dr.cv, dr.at.x, dr.at.y, G.S);
+  const e = 1 - Math.pow(1 - p, 3);
+  dr.s = G.ts + (heldScale(dr.fy) - G.ts) * e;
+  dr.at = dragSpot(dr.fx, dr.fy, e, dr.s);
+  setXform(dr.cv, dr.at.x, dr.at.y, dr.s);
 }
 
 function moveDrag(e) {
@@ -598,13 +618,15 @@ function dropDrag() {
   const overTray = dr.fy > trayTop();
   if (overTray) {
     // A touch that barely moved puts the piece back where it was.
-    returnToTray(dr.i, dr.cv, dr.at, dr.far < 10 ? dr.pos : trayIndexAt(dr.fx, dr.fy));
+    returnToTray(dr.i, dr.cv, dr.at, dr.far < 10 ? dr.pos : trayIndexAt(dr.fx, dr.fy), dr.s);
     return;
   }
-  // Anywhere on the board: the piece stays where it was let go.
+  // Anywhere on the board: the piece stays where it was let go, at board size,
+  // centred where the held piece was.
   dr.cv.remove();
   removeSlot(dr.i);
-  const g = { t: [(dr.at.x - G.A.left - G.ox) / G.S - b.x, (dr.at.y - G.A.top - G.oy) / G.S - b.y], m: [dr.i] };
+  const at = dragSpot(dr.fx, dr.fy, 1, G.S);
+  const g = { t: [(at.x - G.A.left - G.ox) / G.S - b.x, (at.y - G.A.top - G.oy) / G.S - b.y], m: [dr.i] };
   keepInView(g);
   G.st.loose.push(g);
   settle(g);
@@ -668,7 +690,7 @@ function trayIndexAt(x, y) {
   return best;
 }
 
-function returnToTray(i, cv, from, pos) {
+function returnToTray(i, cv, from, pos, s0 = G.S) {
   const el = pos >= 0 ? moveSlot(i, pos) : G.slots.get(i);
   G.flying.add(i);
   el.hidden = false;
@@ -676,7 +698,7 @@ function returnToTray(i, cv, from, pos) {
   const sr = el.getBoundingClientRect();
   const b = G.pz.pieces[i].box;
   const to = { x: sr.left + (sr.width - b.w * G.ts) / 2, y: sr.top + (sr.height - b.h * G.ts) / 2 };
-  flyTo(cv, from, G.S, to, G.ts, 140, () => {
+  flyTo(cv, from, s0, to, G.ts, 140, () => {
     G.flying.delete(i);
     if (!G.slots.has(i)) return;
     fillSlot(el);
@@ -786,6 +808,17 @@ function setPeek(on) {
   requestDraw();
 }
 
+// Second view: the picture shown faintly under the board, with every piece still
+// there to play. It stays on, across puzzles, until turned off.
+const GHOST_ALPHA = 0.3;
+let ghostOn = store.getItem('jiggy:ghost') === '1';
+function setGhost(on) {
+  ghostOn = on;
+  try { store.setItem('jiggy:ghost', on ? '1' : '0'); } catch { /* ignore */ }
+  $('ghost').classList.toggle('on', on);
+  requestDraw();
+}
+
 function setEdges(on) {
   if (!G) return;
   G.edges = on;
@@ -809,30 +842,50 @@ function onPiece(slot, x, y) {
   return hitCtx.isPointInPath(G.paths[i], px, py);
 }
 
-// A touch on a piece picks it up at once. A swipe on the space between pieces,
-// or on the bar above the tray, slides the row.
+// A sideways swipe anywhere on the tray slides the row. A piece is picked up by
+// holding it for a moment or by drawing it upward; once picked up it stays with the
+// finger until it is let go.
+const HOLD_MS = 260, DECIDE_PX = 9;
 tray.addEventListener('pointerdown', (e) => {
   if (!G || !G.img || G.drag || G.bdrag || G.complete) return;
+  if (trayPress) clearTimeout(trayPress.timer);
   cancelAnimationFrame(glide);
+  e.preventDefault();
   const slot = e.target.closest('.slot');
-  if (slot && !slot.classList.contains('lifted') && slot.firstChild && !G.flying.has(+slot.dataset.i) && onPiece(slot, e.clientX, e.clientY)) {
-    e.preventDefault();
-    pickUp(+slot.dataset.i, e);
-    return;
-  }
-  trayPress = { id: e.pointerId, x: e.clientX, sl: tray.scrollLeft, trail: [[performance.now(), e.clientX]] };
+  let piece = -1;
+  if (slot && !slot.classList.contains('lifted') && slot.firstChild && !G.flying.has(+slot.dataset.i) && onPiece(slot, e.clientX, e.clientY)) piece = +slot.dataset.i;
+  const tp = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, sl: tray.scrollLeft, trail: [[performance.now(), e.clientX]], piece, mode: piece >= 0 ? 'wait' : 'scroll', timer: 0 };
+  if (piece >= 0) tp.timer = setTimeout(() => grabFromPress(tp), HOLD_MS);
+  trayPress = tp;
 });
+
+function grabFromPress(tp) {
+  if (trayPress !== tp || tp.mode !== 'wait' || !G || G.drag || G.bdrag) return;
+  clearTimeout(tp.timer);
+  trayPress = null;
+  if (!G.slots.has(tp.piece) || G.flying.has(tp.piece)) return;
+  pickUp(tp.piece, { pointerId: tp.id, clientX: tp.lx, clientY: tp.ly, x0: tp.x, y0: tp.y });
+}
 
 window.addEventListener('pointermove', (e) => {
   if (!G) return;
   if (G.drag && e.pointerId === G.drag.id) { moveDrag(e); return; }
   if (G.bdrag && e.pointerId === G.bdrag.id) { moveBoardDrag(e); return; }
   const tp = trayPress;
-  if (tp && e.pointerId === tp.id) {
-    tray.scrollLeft = tp.sl - (e.clientX - tp.x);
-    tp.trail.push([performance.now(), e.clientX]);
-    if (tp.trail.length > 6) tp.trail.shift();
+  if (!tp || e.pointerId !== tp.id) return;
+  tp.lx = e.clientX;
+  tp.ly = e.clientY;
+  if (tp.mode === 'wait') {
+    const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
+    if (Math.hypot(dx, dy) < DECIDE_PX) return;
+    // Mostly upward: pick the piece up. Anything else: slide the row.
+    if (dy < 0 && -dy > Math.abs(dx) * 0.9) { grabFromPress(tp); if (G.drag) moveDrag(e); return; }
+    clearTimeout(tp.timer);
+    tp.mode = 'scroll';
   }
+  tray.scrollLeft = tp.sl - (e.clientX - tp.x);
+  tp.trail.push([performance.now(), e.clientX]);
+  if (tp.trail.length > 6) tp.trail.shift();
 }, { passive: true });
 
 // Let a swipe carry on a little after the finger lifts.
@@ -895,13 +948,17 @@ bar.addEventListener('pointerup', barUp);
 bar.addEventListener('pointercancel', barUp);
 
 function endPointer(e) {
-  if (trayPress && e.pointerId === trayPress.id) { coast(trayPress); trayPress = null; }
+  if (trayPress && e.pointerId === trayPress.id) {
+    clearTimeout(trayPress.timer);
+    if (trayPress.mode === 'scroll') coast(trayPress);
+    trayPress = null;
+  }
   if (G && G.drag && e.pointerId === G.drag.id) dropDrag();
   if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 }
 window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', (e) => {
-  if (trayPress && e.pointerId === trayPress.id) trayPress = null;
+  if (trayPress && e.pointerId === trayPress.id) { clearTimeout(trayPress.timer); trayPress = null; }
   if (G && G.drag && e.pointerId === G.drag.id) dropDrag();
   if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 });
@@ -1073,6 +1130,7 @@ function zoomAt(cx, cy, S1) {
 
 $('hint').addEventListener('click', hint);
 $('peek').addEventListener('click', () => G && G.img && setPeek(!G.peek));
+$('ghost').addEventListener('click', () => G && setGhost(!ghostOn));
 $('edges').addEventListener('click', () => G && !G.complete && setEdges(!G.edges));
 $('back').addEventListener('click', () => {
   if (history.state && history.state.jiggy !== undefined) history.back();
