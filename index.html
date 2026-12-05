@@ -49,10 +49,15 @@
     <button id="hint" class="icon" aria-label="Place one piece">
       <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
     </button>
+    <button id="sound" class="icon" aria-label="Change the sound">
+      <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w1" d="M15.5 9a4 4 0 0 1 0 6"/><path class="w2" d="M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="nt" d="M16 17.5V8l5-1.2v9.2"/><circle class="nt" cx="14.6" cy="17.6" r="1.6"/><circle class="nt" cx="19.6" cy="16.2" r="1.6"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+    </button>
   </header>
   <div id="area" class="area">
     <canvas id="board" role="img" aria-label="Puzzle board"></canvas>
     <div id="msg" class="msg" hidden></div>
+    <div id="quote" class="quote" hidden><div class="q-card"><div class="q-mark">&ldquo;</div><p id="quote-text"></p><div class="q-tap">Tap to start</div></div></div>
+    <div id="toast" class="toast" hidden></div>
   </div>
   <div id="traybar" class="traybar" aria-hidden="true"><div class="thumb"></div></div>
   <div id="tray" class="tray"></div>
@@ -63,6 +68,7 @@
 </section>
 
 <div id="drag" class="drag"></div>
+<div id="tip" class="tip" hidden><div class="tip-arrow"></div><div class="tip-text"></div><div class="tip-step"></div></div>
 
 <div id="credits" class="sheet" hidden>
   <div class="sheet-in">

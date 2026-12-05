@@ -2,6 +2,8 @@
 import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps, findJoin, seam, clampShift } from './geometry.js';
 import { loadState, saveState, clearState, freshState, summaries } from './progress.js';
 import { PHOTOS } from './photos.js';
+import { quoteFor } from './quotes.js';
+import { MODES, MODE_NAMES, play as playSound, unlock as unlockSound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const store = (() => { try { localStorage.setItem('jiggy:t', '1'); return localStorage; } catch { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; } })();
@@ -156,6 +158,7 @@ function openPuzzle(n, push) {
   layout(true);
   showMsg('Loading photo…');
   loadImage(ph[0], G);
+  showQuote(n);
 }
 
 function loadImage(id, g, plain) {
@@ -730,6 +733,7 @@ function place(i, cv) {
 // Lock pieces into their spots, with the glow and sheen.
 function placeMany(list) {
   if (!G) return;
+  playSound(soundMode, G.st.placed.size);
   const now = performance.now();
   for (const i of list) {
     if (G.st.tray.includes(i)) removeSlot(i);
@@ -1156,8 +1160,110 @@ window.addEventListener('resize', () => layout(false));
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
+// ---------- Quote, first-run tips, sound ----------
+let quoteTimer = 0;
+function showQuote(n) {
+  clearTimeout(quoteTimer);
+  $('quote-text').textContent = quoteFor(n);
+  const q = $('quote');
+  q.classList.remove('out');
+  q.hidden = false;
+  quoteTimer = setTimeout(() => hideQuote(), 5000);
+}
+function hideQuote(now) {
+  clearTimeout(quoteTimer);
+  const q = $('quote');
+  if (q.hidden) return;
+  if (now) { q.hidden = true; return; }
+  q.classList.add('out');
+  setTimeout(() => { q.hidden = true; q.classList.remove('out'); }, 350);
+  maybeTour();
+}
+$('quote').addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); hideQuote(); });
+
+// The first couple of times a device plays, point out what each button does.
+const TOUR_TIMES = 2, TIP_MS = 2800;
+const TIPS = [
+  ['tray', 'Drag a piece up. Swipe the row for more.'],
+  ['edges', 'Show edge pieces only'],
+  ['peek', 'Peek at the photo'],
+  ['ghost', 'Faint photo under the pieces'],
+  ['hint', 'Stuck? This places one piece'],
+  ['sound', 'Tap to change the sound'],
+];
+let tour = null;
+function maybeTour() {
+  if (!G || tour) return;
+  const seen = parseInt(store.getItem('jiggy:tour') || '0', 10) || 0;
+  if (seen >= TOUR_TIMES) return;
+  try { store.setItem('jiggy:tour', String(seen + 1)); } catch { /* ignore */ }
+  const steps = TIPS.filter(([id]) => !(id === 'tray' && (G.complete || tray.hidden)));
+  tour = { steps, k: -1, timer: 0, at: 0, g: G };
+  nextTip();
+}
+function nextTip() {
+  if (!tour) return;
+  clearTimeout(tour.timer);
+  document.querySelectorAll('.icon.pulse').forEach((el) => el.classList.remove('pulse'));
+  tour.k++;
+  if (tour.k >= tour.steps.length || G !== tour.g) { endTour(); return; }
+  const [id, text] = tour.steps[tour.k];
+  const target = $(id);
+  const tip = $('tip');
+  tip.querySelector('.tip-text').textContent = text;
+  tip.querySelector('.tip-step').textContent = `${tour.k + 1} of ${tour.steps.length} · tap to go on`;
+  tip.hidden = false;
+  const r = target.getBoundingClientRect();
+  const above = id === 'tray';
+  tip.classList.toggle('above', above);
+  tip.classList.toggle('below', !above);
+  if (!above) target.classList.add('pulse');
+  const w = tip.offsetWidth, h = tip.offsetHeight, vw = window.innerWidth;
+  const cx = above ? r.left + r.width / 2 : r.left + r.width / 2;
+  const left = Math.max(8, Math.min(vw - w - 8, cx - w / 2));
+  tip.style.left = left + 'px';
+  tip.style.top = (above ? r.top - h - 4 : r.bottom + 4) + 'px';
+  tip.querySelector('.tip-arrow').style.left = (cx - (left + w / 2)) + 'px';
+  tour.at = performance.now();
+  tour.timer = setTimeout(nextTip, TIP_MS);
+}
+function endTour() {
+  if (tour) clearTimeout(tour.timer);
+  tour = null;
+  $('tip').hidden = true;
+  document.querySelectorAll('.icon.pulse').forEach((el) => el.classList.remove('pulse'));
+}
+// Any touch moves the tips along (and lets sound play on iPhone).
+window.addEventListener('pointerdown', () => {
+  unlockSound();
+  if (tour && performance.now() - tour.at > 400) nextTip();
+}, true);
+
+// Placement sound: deep chime, Canon in D, or off. Tap the speaker to switch.
+let soundMode = store.getItem('jiggy:sound');
+if (!MODES.includes(soundMode)) soundMode = 'chime';
+$('sound').dataset.mode = soundMode;
+let toastTimer = 0;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 1400);
+}
+$('sound').addEventListener('click', () => {
+  soundMode = MODES[(MODES.indexOf(soundMode) + 1) % MODES.length];
+  try { store.setItem('jiggy:sound', soundMode); } catch { /* ignore */ }
+  $('sound').dataset.mode = soundMode;
+  toast(MODE_NAMES[soundMode]);
+  // Let them hear it straight away.
+  playSound(soundMode, G ? Math.max(0, G.st.placed.size - 1) : 0);
+});
+
 function closeGame(show) {
   if (!G) return;
+  hideQuote(true);
+  endTour();
   if (G.drag) G.drag.cv.remove();
   dragLayer.innerHTML = '';
   io?.disconnect();

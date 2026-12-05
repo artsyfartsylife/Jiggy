@@ -110,3 +110,62 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #credit-list { list-style: none; padding: 0; margin: 8px 0 0; columns: 2; column-gap: 14px; font-size: 13px; }
 #credit-list li { padding: 3px 0; break-inside: avoid; }
 #credit-list a { color: var(--text); text-decoration: none; }
+
+/* Sound button: the icon shows the current sound */
+#sound .w1, #sound .w2, #sound .nt, #sound .x { display: none; }
+#sound[data-mode="chime"] .w1, #sound[data-mode="chime"] .w2 { display: inline; }
+#sound[data-mode="canon"] .nt { display: inline; }
+#sound[data-mode="off"] .x { display: inline; }
+#sound circle.nt { fill: var(--text); stroke: none; }
+
+/* Quote at the start of a puzzle */
+.quote {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 24px;
+  background: rgba(20, 22, 27, .72); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  transition: opacity .35s;
+}
+.quote.out { opacity: 0; }
+.q-card {
+  position: relative; max-width: 330px; padding: 26px 24px 18px; border-radius: 18px;
+  background: #262a33; border: 2px solid var(--accent); transform: rotate(-1.5deg);
+  box-shadow: 6px 6px 0 rgba(255, 207, 110, .25); animation: q-pop .45s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.q-mark {
+  position: absolute; left: 14px; top: -26px; width: 44px; height: 44px; border-radius: 50%;
+  background: var(--accent); color: #1a1a1a; font: 900 44px/58px Georgia, serif; text-align: center;
+}
+#quote-text {
+  margin: 4px 0 14px; font-size: 23px; line-height: 1.25; font-weight: 800; letter-spacing: -0.3px;
+  font-family: "Avenir Next", -apple-system, system-ui, sans-serif;
+}
+.q-tap { color: var(--muted); font-size: 13px; text-align: right; }
+@keyframes q-pop { from { transform: rotate(-6deg) scale(.85); opacity: 0; } to { transform: rotate(-1.5deg) scale(1); opacity: 1; } }
+
+/* Little notice when the sound changes */
+.toast {
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 4;
+  padding: 7px 14px; border-radius: 999px; background: var(--text); color: var(--bg);
+  font-size: 14px; font-weight: 650; pointer-events: none; white-space: nowrap;
+}
+
+/* First-run tips: the icon pulses and an arrow points at it */
+.icon.pulse { animation: pulse 1s ease-in-out infinite; background: rgba(255, 207, 110, .18); }
+.icon.on.pulse { background: var(--text); }
+@keyframes pulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 207, 110, .7); } 50% { transform: scale(1.12); box-shadow: 0 0 0 7px rgba(255, 207, 110, 0); } }
+.tip { position: fixed; z-index: 15; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
+.tip.below { flex-direction: column; }
+.tip.above { flex-direction: column-reverse; }
+.tip-arrow {
+  width: 0; height: 0; border-left: 11px solid transparent; border-right: 11px solid transparent;
+  border-bottom: 14px solid var(--accent); animation: bob .8s ease-in-out infinite alternate;
+}
+.tip.above .tip-arrow { border-bottom: 0; border-top: 14px solid var(--accent); }
+.tip-text {
+  margin-top: 2px; padding: 9px 14px; border-radius: 12px; background: var(--accent); color: #1a1a1a;
+  font-size: 15px; font-weight: 750; max-width: 230px; text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.35);
+}
+.tip.above .tip-text { margin: 0 0 2px; }
+.tip-step { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.tip.above .tip-step { margin: 0 0 5px; }
+@keyframes bob { from { transform: translateY(0); } to { transform: translateY(5px); } }
+.tip.above .tip-arrow { animation-direction: alternate-reverse; }

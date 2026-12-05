@@ -1,9 +1,9 @@
 // Jiggy service worker. Bump VERSION on every deploy.
-const VERSION = 'jiggy-v12';
+const VERSION = 'jiggy-v13';
 const IMG_CACHE = 'jiggy-img-1';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/geometry.js', 'js/progress.js', 'js/photos.js',
+  'js/app.js', 'js/geometry.js', 'js/progress.js', 'js/photos.js', 'js/quotes.js', 'js/sound.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
