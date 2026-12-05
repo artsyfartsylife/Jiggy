@@ -9,10 +9,12 @@
     const regs = await navigator.serviceWorker.getRegistrations();
     for (const r of regs) {
       L.push('scope ' + r.scope);
-      for (const k of ['active', 'waiting', 'installing']) if (r[k]) L.push('  ' + k + ' ' + r[k].state);
+      for (const k of ['active', 'waiting', 'installing']) if (r[k]) L.push('  ' + k + ' ' + r[k].state + ' ' + r[k].scriptURL);
+      if (location.search.includes('reset')) { L.push('  unregister ' + await r.unregister()); continue; }
       try { await r.update(); L.push('  update() ok'); } catch (e) { L.push('  update() failed: ' + e.message); }
       for (const k of ['active', 'waiting', 'installing']) if (r[k]) L.push('  after: ' + k + ' ' + r[k].state);
     }
+    if (location.search.includes('reset')) for (const k of await caches.keys()) if (k !== 'jiggy-img-1') await caches.delete(k);
     const keys = await caches.keys();
     L.push('caches ' + keys.join(', '));
     for (const k of keys) {
