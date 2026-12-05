@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Jiggy update check</title>
+<pre id="out" style="font:13px monospace;white-space:pre-wrap">checking…</pre>
+<script>
+// Dev tool: shows which app version this browser is running.
+(async () => {
+  const L = [];
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    for (const r of regs) {
+      L.push('scope ' + r.scope);
+      for (const k of ['active', 'waiting', 'installing']) if (r[k]) L.push('  ' + k + ' ' + r[k].state);
+      try { await r.update(); L.push('  update() ok'); } catch (e) { L.push('  update() failed: ' + e.message); }
+      for (const k of ['active', 'waiting', 'installing']) if (r[k]) L.push('  after: ' + k + ' ' + r[k].state);
+    }
+    const keys = await caches.keys();
+    L.push('caches ' + keys.join(', '));
+    for (const k of keys) {
+      if (!k.startsWith('jiggy-v')) continue;
+      const c = await caches.open(k);
+      const hit = await c.match('js/photos.js') || await c.match(new URL('../js/photos.js', location).href);
+      if (hit) { const t = await hit.text(); L.push(k + ' photos: ' + (t.match(/\[(\d+),/g) || []).slice(0, 8).join(' ')); }
+    }
+  } catch (e) { L.push('error ' + e.message); }
+  document.getElementById('out').textContent = L.join('\n');
+})();
+</script>
