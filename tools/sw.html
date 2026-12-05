@@ -21,6 +21,9 @@
       const hit = await c.match('js/photos.js') || await c.match(new URL('../js/photos.js', location).href);
       if (hit) { const t = await hit.text(); L.push(k + ' photos: ' + (t.match(/\[(\d+),/g) || []).slice(0, 8).join(' ')); }
     }
+    for (const k of keys) { const c = await caches.open(k); const ks = await c.keys(); L.push(k + ': ' + ks.length + ' files ' + ks.slice(0, 12).map((r) => new URL(r.url).pathname.replace('/Jiggy/', '')).join(' ')); }
+    const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/geometry.js', 'js/progress.js', 'js/photos.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+    for (const u of SHELL) { try { const r = await fetch('../' + u + '?v=diag', { cache: 'reload' }); L.push('fetch ' + u + ' ' + r.status); } catch (e) { L.push('fetch ' + u + ' FAILED ' + e.message); } }
   } catch (e) { L.push('error ' + e.message); }
   document.getElementById('out').textContent = L.join('\n');
 })();
