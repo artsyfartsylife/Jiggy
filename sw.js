@@ -1,5 +1,5 @@
 // Jiggy service worker. Bump VERSION on every deploy.
-const VERSION = 'jiggy-v5';
+const VERSION = 'jiggy-v6';
 const IMG_CACHE = 'jiggy-img-1';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
@@ -7,25 +7,26 @@ const SHELL = [
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(VERSION)
-      // Fetch each file with the version in the query so a stale copy on the CDN
-      // can't sneak into the new cache, then store it under its plain address.
-      .then((c) => Promise.all(SHELL.map(async (u) => {
-        const res = await fetch(u + (u.includes('?') ? '&' : '?') + 'v=' + VERSION, { cache: 'reload' });
-        if (!res.ok) throw new Error('precache ' + u + ' ' + res.status);
-        await c.put(u, res);
-      })))
-      .then(() => self.skipWaiting()),
-  );
+// Fill the offline copy in the background. Nothing waits on it, so a slow or
+// failed download can never hold back an update.
+async function precache() {
+  const c = await caches.open(VERSION);
+  await Promise.allSettled(SHELL.map(async (u) => {
+    const res = await fetch(u, { cache: 'no-cache' });
+    if (res.ok) await c.put(u, res);
+  }));
+}
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== IMG_CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(() => { precache().catch(() => {}); }),
   );
 });
 
@@ -33,6 +34,20 @@ self.addEventListener('activate', (e) => {
 async function trim(cache, max) {
   const keys = await cache.keys();
   for (let k = 0; k < keys.length - max; k++) await cache.delete(keys[k]);
+}
+
+// The app's own files: always the newest copy when online, the saved copy when not.
+async function fresh(req, key) {
+  const c = await caches.open(VERSION);
+  try {
+    const res = await fetch(req.url, { cache: 'no-cache' });
+    if (res.ok) c.put(key, res.clone()).catch(() => {});
+    return res;
+  } catch (err) {
+    const hit = await c.match(key, { ignoreSearch: true });
+    if (hit) return hit;
+    throw err;
+  }
 }
 
 self.addEventListener('fetch', (e) => {
@@ -54,9 +69,8 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    // Fresh page when online, cached page when offline.
-    e.respondWith(fetch(req).catch(() => caches.match('index.html')));
+    e.respondWith(fresh(req, 'index.html'));
     return;
   }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+  e.respondWith(fresh(req, url.pathname.slice(new URL(self.registration.scope).pathname.length) || './'));
 });
