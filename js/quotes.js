@@ -123,7 +123,9 @@ export const QUOTES = [
   "It's not about being the best. It's about being better.",
 ];
 
-// Pick the quote for a puzzle. Each puzzle keeps the same one, and neighbors differ.
-export function quoteFor(n) {
-  return QUOTES[(n * 37) % QUOTES.length];
+// Quotes go round in a fixed shuffled order (37 shares no factor with the
+// count, so every quote comes up once before any repeats).
+export function quoteAt(i) {
+  const n = QUOTES.length;
+  return QUOTES[(((i * 37) % n) + n) % n];
 }

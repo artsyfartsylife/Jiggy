@@ -2,7 +2,7 @@
 import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps, findJoin, seam, clampShift } from './geometry.js';
 import { loadState, saveState, clearState, freshState, summaries } from './progress.js';
 import { PHOTOS } from './photos.js';
-import { quoteFor } from './quotes.js';
+import { quoteAt } from './quotes.js';
 import { MODES, MODE_NAMES, play as playSound, unlock as unlockSound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -158,7 +158,7 @@ function openPuzzle(n, push) {
   layout(true);
   showMsg('Loading photo…');
   loadImage(ph[0], G);
-  showQuote(n);
+  showQuote('start');
 }
 
 function loadImage(id, g, plain) {
@@ -1172,14 +1172,33 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
 // ---------- Quote, first-run tips, sound ----------
-let quoteTimer = 0;
-function showQuote(n) {
+// A new quote every time a puzzle opens, new or in progress. The count of quotes
+// shown is kept on the device so they keep rotating between visits.
+let quoteTimer = 0, quoteMode = 'start';
+function nextQuoteIndex() {
+  const i = (parseInt(store.getItem('jiggy:quote') || '-1', 10) || 0) + 1;
+  try { store.setItem('jiggy:quote', String(i)); } catch { /* ignore */ }
+  return i;
+}
+function setQuote(i, flip) {
+  if (G) G.qi = i;
+  const t = $('quote-text');
+  t.textContent = quoteAt(i);
+  if (flip) { t.classList.remove('flip'); void t.offsetWidth; t.classList.add('flip'); }
+}
+function showQuote(mode) {
   clearTimeout(quoteTimer);
-  $('quote-text').textContent = quoteFor(n);
+  quoteMode = mode;
+  const browse = mode === 'browse';
+  if (!browse) setQuote(nextQuoteIndex());
+  else setQuote(G.qi);
+  $('q-prev').hidden = $('q-next').hidden = !browse;
+  $('q-tap').textContent = browse ? 'Tap to close' : 'Tap to start';
+  document.querySelector('.q-foot').classList.toggle('browse', browse);
   const q = $('quote');
   q.classList.remove('out');
   q.hidden = false;
-  quoteTimer = setTimeout(() => hideQuote(), 5000);
+  if (!browse) quoteTimer = setTimeout(() => hideQuote(), 5000);
 }
 function hideQuote(now) {
   clearTimeout(quoteTimer);
@@ -1188,14 +1207,32 @@ function hideQuote(now) {
   if (now) { q.hidden = true; return; }
   q.classList.add('out');
   setTimeout(() => { q.hidden = true; q.classList.remove('out'); }, 350);
-  maybeTour();
+  if (quoteMode === 'start') maybeTour();
 }
-$('quote').addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); hideQuote(); });
+function browseQuote(step) {
+  const i = G.qi + step;
+  setQuote(i, true);
+  // Quotes read while browsing count as shown, so the next puzzle starts past them.
+  const seen = parseInt(store.getItem('jiggy:quote') || '0', 10) || 0;
+  if (i > seen) { try { store.setItem('jiggy:quote', String(i)); } catch { /* ignore */ } }
+}
+$('quote').addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); e.preventDefault();
+  const arrow = e.target.closest('.q-arrow');
+  if (arrow) { browseQuote(arrow.id === 'q-next' ? 1 : -1); return; }
+  hideQuote();
+});
+$('quote-btn').addEventListener('click', () => {
+  if (!G) return;
+  endTour();
+  showQuote('browse');
+});
 
 // The first couple of times a device plays, point out what each button does.
 const TOUR_TIMES = 2, TIP_MS = 2800;
 const TIPS = [
   ['tray', 'Drag a piece up. Swipe the row for more.'],
+  ['quote-btn', 'See the quote again, or more'],
   ['edges', 'Show edge pieces only'],
   ['peek', 'Peek at the photo'],
   ['ghost', 'Faint photo under the pieces'],

@@ -58,6 +58,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .icon.on { background: var(--text); }
 .icon.on svg, .icon.on svg .dim { stroke: var(--bg); }
 .icon:active { background: var(--panel); }
+@media (max-width: 420px) {
+  .bar { gap: 1px; padding-left: 4px; padding-right: 4px; }
+  .icon { width: 41px; }
+}
 .area { position: relative; flex: 1; min-height: 0; touch-action: none; overflow: hidden; }
 #board { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .msg {
@@ -138,7 +142,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   margin: 4px 0 14px; font-size: 23px; line-height: 1.25; font-weight: 800; letter-spacing: -0.3px;
   font-family: "Avenir Next", -apple-system, system-ui, sans-serif;
 }
-.q-tap { color: var(--muted); font-size: 13px; text-align: right; }
+.q-foot { display: flex; align-items: center; gap: 8px; }
+.q-tap { flex: 1; color: var(--muted); font-size: 13px; text-align: right; }
+.q-foot.browse .q-tap { text-align: center; }
+.q-arrow {
+  width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent);
+}
+.q-arrow svg { width: 24px; height: 24px; fill: none; stroke: #1a1a1a; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.q-arrow:active { transform: scale(.92); }
+#quote-text.flip { animation: q-flip .25s ease-out; }
+@keyframes q-flip { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes q-pop { from { transform: rotate(-6deg) scale(.85); opacity: 0; } to { transform: rotate(-1.5deg) scale(1); opacity: 1; } }
 
 /* Little notice when the sound changes */

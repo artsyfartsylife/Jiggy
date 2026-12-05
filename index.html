@@ -36,6 +36,9 @@
       <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
     </button>
     <div id="count" class="count">0/0</div>
+    <button id="quote-btn" class="icon" aria-label="Show the quote again">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4z"/><path d="M8.5 9.5v2.5M11.5 9.5v2.5" class="qq"/></svg>
+    </button>
     <div class="spacer"></div>
     <button id="edges" class="icon" aria-label="Show edge pieces only">
       <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z" class="dim"/></svg>
@@ -56,7 +59,7 @@
   <div id="area" class="area">
     <canvas id="board" role="img" aria-label="Puzzle board"></canvas>
     <div id="msg" class="msg" hidden></div>
-    <div id="quote" class="quote" hidden><div class="q-card"><div class="q-mark">&ldquo;</div><p id="quote-text"></p><div class="q-tap">Tap to start</div></div></div>
+    <div id="quote" class="quote" hidden><div class="q-card"><div class="q-mark">&ldquo;</div><p id="quote-text"></p><div class="q-foot"><button id="q-prev" class="q-arrow" aria-label="Previous quote" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div id="q-tap" class="q-tap">Tap to start</div><button id="q-next" class="q-arrow" aria-label="Next quote" hidden><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div></div></div>
     <div id="toast" class="toast" hidden></div>
   </div>
   <div id="traybar" class="traybar" aria-hidden="true"><div class="thumb"></div></div>
