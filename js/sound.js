@@ -1,11 +1,18 @@
-// Sounds for a placed piece, made live with Web Audio (no sound files to load).
-// Modes: 'chime' (a deep two-note bell), 'canon' (the next notes of Pachelbel's
-// Canon in D on each placement, start to finish), or 'off'.
+// Sounds for a placed piece, played from real recordings of a grand piano
+// (Salamander Grand Piano by Alexander Holm, CC BY 3.0), not synthesized.
+// Modes: 'chime' (two deep piano notes), 'canon' (the next notes of
+// Pachelbel's Canon in D on each placement, start to finish), or 'off'.
 
 export const MODES = ['chime', 'canon', 'off'];
-export const MODE_NAMES = { chime: 'Deep chime', canon: 'Canon in D', off: 'Sound off' };
+export const MODE_NAMES = { chime: 'Deep piano', canon: 'Canon in D', off: 'Sound off' };
+
+// The recorded notes we keep, by MIDI number. Any other note is played from the
+// nearest one, nudged at most a semitone and a half.
+const SAMPLES = [39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78];
 
 let ctx = null, out = null;
+const buffers = new Map();
+let loading = null;
 
 function audio() {
   if (ctx) return ctx;
@@ -13,68 +20,67 @@ function audio() {
   if (!AC) return null;
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* ignore */ }
   ctx = new AC();
-  // A gentle low-pass and limiter keep everything warm and never harsh.
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 3200;
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -14;
-  comp.ratio.value = 4;
+  comp.threshold.value = -12;
+  comp.ratio.value = 3;
   out = ctx.createGain();
   out.gain.value = 0.9;
-  lp.connect(comp).connect(out).connect(ctx.destination);
-  out = lp;
+  out.connect(comp).connect(ctx.destination);
   return ctx;
 }
 
-// Call from any touch so iOS lets sound play later.
+function decode(c, data) {
+  return new Promise((resolve, reject) => {
+    const p = c.decodeAudioData(data, resolve, reject);
+    if (p && p.then) p.then(resolve, reject);
+  });
+}
+
+function load() {
+  if (loading) return loading;
+  const c = audio();
+  if (!c) return Promise.resolve();
+  loading = Promise.allSettled(SAMPLES.map(async (m) => {
+    const res = await fetch(`sounds/p${m}.mp3`);
+    if (!res.ok) throw new Error('missing sound');
+    buffers.set(m, await decode(c, await res.arrayBuffer()));
+  }));
+  return loading;
+}
+
+// Call from any touch so iOS lets sound play later. Also starts loading the notes.
 export function unlock() {
   const c = audio();
-  if (c && c.state !== 'running') c.resume().catch(() => {});
+  if (!c) return;
+  if (c.state !== 'running') c.resume().catch(() => {});
+  load();
 }
 
-const hz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
-
-// A bell: a few partials, the higher ones dying faster, with a soft strike.
-function bell(midi, at, len, vol) {
-  const f = hz(midi);
-  const parts = [[1, 1, 1], [2, 0.42, 0.6], [3.01, 0.2, 0.4], [4.2, 0.09, 0.25], [0.5, 0.28, 1.1]];
-  for (const [m, a, d] of parts) {
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = f * m;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(vol * a, at + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + len * d);
-    o.connect(g).connect(out);
-    o.start(at);
-    o.stop(at + len * d + 0.05);
+function note(midi, at, vol, len) {
+  let best = null, gap = 99;
+  for (const m of buffers.keys()) {
+    if (Math.abs(m - midi) < gap) { gap = Math.abs(m - midi); best = m; }
   }
-}
-
-// A soft, round string-like tone for the Canon melody.
-function voice(midi, at, len, vol) {
-  const f = hz(midi);
-  for (const [type, m, a] of [['triangle', 1, 1], ['sine', 2, 0.25], ['sine', 0.5, 0.35]]) {
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = f * m;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(vol * a, at + 0.03);
-    g.gain.setValueAtTime(vol * a * 0.8, at + len * 0.5);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
-    o.connect(g).connect(out);
-    o.start(at);
-    o.stop(at + len + 0.05);
+  if (best === null) return;
+  const src = ctx.createBufferSource();
+  src.buffer = buffers.get(best);
+  src.playbackRate.value = Math.pow(2, (midi - best) / 12);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(vol, at);
+  if (len) {
+    // Let it ring, then fade out gently so notes never pile up.
+    g.gain.setValueAtTime(vol, at + len);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len + 0.6);
+    src.stop(at + len + 0.7);
   }
+  src.connect(g).connect(out);
+  src.start(at);
 }
 
 // Pachelbel's Canon in D. The ground bass moves one note per placement
 // (D A B F# G D G A), and the melody above it follows the opening of the piece:
 // the long notes, then the moving line, then the long notes again lower down.
-const BASS = [50, 45, 47, 42, 43, 38, 43, 45];
+const BASS = [38, 45, 47, 42, 43, 38, 43, 45];
 const STEPS = [
   [78], [76], [74], [73], [71], [69], [71], [73],
   [74], [73], [71], [69], [67], [66], [67], [64],
@@ -89,21 +95,27 @@ export function play(mode, step = 0) {
   const c = audio();
   if (!c) return;
   if (c.state !== 'running') c.resume().catch(() => {});
+  if (!buffers.size) {
+    // First sound: wait for the notes to arrive, then play it.
+    load().then(() => { if (buffers.size) play(mode, step); });
+    return;
+  }
   const t = c.currentTime + 0.02;
   if (mode === 'chime') {
-    // Two low bell notes a fifth apart: D3 then A3.
-    bell(50, t, 2.6, 0.32);
-    bell(57, t + 0.16, 2.4, 0.26);
+    // A low D (with its octave underneath for weight), then the A above it.
+    note(38, t, 0.55);
+    note(50, t, 0.5);
+    note(57, t + 0.2, 0.45);
     return;
   }
   const k = ((step % CANON_STEPS) + CANON_STEPS) % CANON_STEPS;
   const notes = STEPS[k];
   const bass = BASS[k % BASS.length];
-  voice(bass, t, 1.7, 0.2);
-  voice(bass + 12, t, 1.5, 0.1);
-  if (notes.length === 1) voice(notes[0], t, 1.3, 0.22);
+  note(bass, t, 0.42, 1.8);
+  note(bass + 12, t, 0.22, 1.6);
+  if (notes.length === 1) note(notes[0], t, 0.5, 1.6);
   else {
-    voice(notes[0], t, 0.55, 0.21);
-    voice(notes[1], t + 0.3, 0.95, 0.21);
+    note(notes[0], t, 0.48, 0.5);
+    note(notes[1], t + 0.3, 0.48, 1.3);
   }
 }

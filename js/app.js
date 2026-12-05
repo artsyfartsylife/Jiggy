@@ -1156,7 +1156,18 @@ $('again').addEventListener('click', () => {
   openPuzzle(G.n, false);
 });
 window.addEventListener('popstate', () => { if (G) closeGame(true); });
-window.addEventListener('resize', () => layout(false));
+// Re-measure whenever the play area changes size, including after the phone is
+// turned and turned back (iOS can report the old size on the first resize event).
+function relayout() {
+  layout(false);
+  queueBar();
+}
+window.addEventListener('resize', relayout);
+window.addEventListener('orientationchange', () => {
+  for (const ms of [0, 120, 350, 700]) setTimeout(relayout, ms);
+});
+if (window.visualViewport) window.visualViewport.addEventListener('resize', relayout);
+if ('ResizeObserver' in window) new ResizeObserver(() => relayout()).observe(area);
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
@@ -1223,7 +1234,8 @@ function nextTip() {
   const left = Math.max(8, Math.min(vw - w - 8, cx - w / 2));
   tip.style.left = left + 'px';
   tip.style.top = (above ? r.top - h - 4 : r.bottom + 4) + 'px';
-  tip.querySelector('.tip-arrow').style.left = (cx - (left + w / 2)) + 'px';
+  const off = Math.max(-(w / 2 - 18), Math.min(w / 2 - 18, cx - (left + w / 2)));
+  tip.querySelector('.tip-arrow').style.left = off + 'px';
   tour.at = performance.now();
   tour.timer = setTimeout(nextTip, TIP_MS);
 }
