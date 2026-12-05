@@ -202,3 +202,24 @@ test('a loose group is kept on the board', () => {
   assert.equal(dy + pz.pieces[0].y0 + pz.ch, pz.H);
   assert.deepEqual(clampShift(pz, [24], [10, -20]), [10, -20]);
 });
+
+import { centreShift } from '../js/geometry.js';
+test('a piece snaps in by its middle, even hanging off the board edge', () => {
+  const pz = makePuzzle(7, 8, 12);
+  const corner = pz.pieces[pz.pieces.length - 1]; // bottom-right corner
+  const mx = corner.x0 + pz.cw / 2, my = corner.y0 + pz.ch / 2;
+  // Middle a little low and right: most of the piece is off the board, but it goes in.
+  const t = centreShift(pz, corner.i, mx + 0.3 * pz.s, my + 0.3 * pz.s);
+  assert.ok(corner.y0 + pz.ch + t[1] > pz.H, 'piece hangs off the bottom');
+  assert.ok(homeSnaps(pz, t));
+  // Almost half a piece off in one direction still goes in; a whole piece off doesn't.
+  assert.ok(homeSnaps(pz, centreShift(pz, corner.i, mx, my + 0.45 * pz.s)));
+  assert.ok(!homeSnaps(pz, centreShift(pz, corner.i, mx, my - pz.ch)));
+});
+
+test('a drop is never close enough to two spots at once', () => {
+  for (const [c, r] of [[7, 8], [8, 12], [12, 16]]) {
+    const pz = makePuzzle(1, c, r);
+    assert.ok(2 * SNAP_TOL * pz.s < Math.min(pz.cw, pz.ch));
+  }
+});

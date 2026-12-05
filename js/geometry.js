@@ -121,7 +121,10 @@ export function neighbors(pz, i) {
 }
 
 // How close a drop has to be to its spot to snap in, as a share of the piece size.
-export const SNAP_TOL = 0.42;
+// It is measured from the middle of the piece to the middle of its spot, so a piece
+// whose tabs hang off the board's edge still goes in. Just under half a piece, so a
+// drop is never near two spots at once.
+export const SNAP_TOL = 0.48;
 
 // x, y: where the piece's cell corner was dropped, in board coordinates.
 export function snapDistance(pz, piece, x, y) {
@@ -137,6 +140,12 @@ export function snaps(pz, piece, x, y) {
 // described by one shift `t` = [dx, dy] from where its pieces belong.
 
 // A group lands home when its shift is small enough.
+// How far a piece's middle (cx, cy, in board coordinates) is from the middle of its spot.
+export function centreShift(pz, i, cx, cy) {
+  const p = pz.pieces[i];
+  return [cx - (p.x0 + pz.cw / 2), cy - (p.y0 + pz.ch / 2)];
+}
+
 export function homeSnaps(pz, t) {
   return Math.hypot(t[0], t[1]) / pz.s <= SNAP_TOL;
 }

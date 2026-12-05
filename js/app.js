@@ -1,5 +1,5 @@
 // Jiggy: a calm jigsaw puzzle game. Canvas board, DOM tray, no frameworks.
-import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps, findJoin, seam, clampShift } from './geometry.js';
+import { IMG_W, IMG_H, gridForIndex, makePuzzle, neighbors, pickHint, homeSnaps, findJoin, seam, clampShift, centreShift } from './geometry.js';
 import { loadState, saveState, clearState, freshState, summaries } from './progress.js';
 import { PHOTOS } from './photos.js';
 import { quoteAt } from './quotes.js';
@@ -618,9 +618,16 @@ function moveDrag(e) {
 function dropDrag() {
   const dr = G.drag;
   G.drag = null;
-  const b = G.pz.pieces[dr.i].box;
-  const overTray = dr.fy > trayTop();
-  if (overTray) {
+  const pz = G.pz;
+  // Where the middle of the piece was, just as it was drawn, measured from the middle
+  // of its own spot on the board.
+  const cx = (dr.at.x + (pz.pad + pz.cw / 2) * dr.s - G.A.left - G.ox) / G.S;
+  const cy = (dr.at.y + (pz.pad + pz.ch / 2) * dr.s - G.A.top - G.oy) / G.S;
+  const t = centreShift(pz, dr.i, cx, cy);
+  // A piece whose middle is near its spot (or lined up with a neighbour) goes in,
+  // even when the finger is down over the tray, as it is for bottom-edge pieces.
+  const fits = dr.far >= 10 && (homeSnaps(pz, t) || findJoin(pz, [dr.i], t, G.st.loose));
+  if (!fits && dr.fy > trayTop()) {
     // A touch that barely moved puts the piece back where it was.
     returnToTray(dr.i, dr.cv, dr.at, dr.far < 10 ? dr.pos : trayIndexAt(dr.fx, dr.fy), dr.s);
     return;
@@ -629,9 +636,8 @@ function dropDrag() {
   // centred where the held piece was.
   dr.cv.remove();
   removeSlot(dr.i);
-  const at = dragSpot(dr.fx, dr.fy, 1, G.S);
-  const g = { t: [(at.x - G.A.left - G.ox) / G.S - b.x, (at.y - G.A.top - G.oy) / G.S - b.y], m: [dr.i] };
-  keepInView(g);
+  const g = { t, m: [dr.i] };
+  if (!fits) keepInView(g);
   G.st.loose.push(g);
   settle(g);
 }
@@ -878,7 +884,7 @@ function onPiece(slot, x, y) {
   const sr = slot.getBoundingClientRect();
   const px = b.x + (x - (sr.left + (sr.width - b.w * ts) / 2)) / ts;
   const py = b.y + (y - (sr.top + (sr.height - b.h * ts) / 2)) / ts;
-  const give = 0.18 * pz.s;
+  const give = 0.3 * pz.s;
   if (px > p.x0 - give && px < p.x0 + pz.cw + give && py > p.y0 - give && py < p.y0 + pz.ch + give) return true;
   return hitCtx.isPointInPath(G.paths[i], px, py);
 }
@@ -886,7 +892,7 @@ function onPiece(slot, x, y) {
 // A sideways swipe anywhere on the tray slides the row. A piece is picked up by
 // holding it for a moment or by drawing it upward; once picked up it stays with the
 // finger until it is let go.
-const HOLD_MS = 260, DECIDE_PX = 9;
+const HOLD_MS = 200, DECIDE_PX = 9;
 tray.addEventListener('pointerdown', (e) => {
   if (!G || !G.img || G.drag || G.bdrag || G.complete) return;
   if (trayPress) clearTimeout(trayPress.timer);
@@ -920,7 +926,7 @@ window.addEventListener('pointermove', (e) => {
     const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
     if (Math.hypot(dx, dy) < DECIDE_PX) return;
     // Mostly upward: pick the piece up. Anything else: slide the row.
-    if (dy < 0 && -dy > Math.abs(dx) * 0.9) { grabFromPress(tp); if (G.drag) moveDrag(e); return; }
+    if (dy < 0 && -dy > Math.abs(dx) * 0.6) { grabFromPress(tp); if (G.drag) moveDrag(e); return; }
     clearTimeout(tp.timer);
     tp.mode = 'scroll';
   }
@@ -1004,6 +1010,19 @@ window.addEventListener('pointercancel', (e) => {
   if (G && G.bdrag && e.pointerId === G.bdrag.id) dropBoardDrag(e);
 });
 
+// A new first finger means every earlier touch is over, even if the phone never said
+// so. Finish anything left hanging, so a lost touch can't leave pieces stuck.
+window.addEventListener('pointerdown', (e) => {
+  if (!G || !e.isPrimary) return;
+  if (trayPress && trayPress.id !== e.pointerId) { clearTimeout(trayPress.timer); trayPress = null; }
+  if (G.drag && G.drag.id !== e.pointerId) dropDrag();
+  if (G.bdrag && G.bdrag.id !== e.pointerId) {
+    const bd = G.bdrag;
+    dropBoardDrag({ clientX: bd.fx ?? bd.x0, clientY: bd.fy ?? bd.y0 });
+  }
+  if (G.pointers.size) { G.pointers.clear(); G.gesture = null; }
+}, true);
+
 // ---------- Moving loose pieces on the board ----------
 const hitCtx = document.createElement('canvas').getContext('2d');
 
@@ -1016,7 +1035,7 @@ function groupAt(cx, cy) {
     for (const i of g.m) if (hitCtx.isPointInPath(G.paths[i], bx - g.t[0], by - g.t[1])) return g;
   }
   // A little forgiveness for fingers: the nearest piece whose cell is just under the touch.
-  const m = 0.12 * pz.s;
+  const m = 0.2 * pz.s;
   for (let k = L.length - 1; k >= 0; k--) {
     const g = L[k];
     for (const i of g.m) {
@@ -1051,6 +1070,7 @@ function moveBoardDrag(e) {
     bd.g.lifted = true;
   }
   bd.moved = true;
+  bd.fx = e.clientX;
   bd.fy = e.clientY;
   // Ease the piece up above the finger as it starts to move, so it stays in view.
   const lift = Math.max(44, 0.5 * G.pz.ch * G.S + 30) * Math.min(1, bd.far / 30);
@@ -1065,7 +1085,9 @@ function dropBoardDrag(e) {
   if (!bd.moved) { saveState(store, G.pz, G.st); return; }
   const g = bd.g;
   g.lifted = false;
-  if (g.m.length === 1 && e.clientY > trayTop()) {
+  // Judge by the middle of the piece: near its spot, or lined up with a neighbour, it goes in.
+  const fits = homeSnaps(G.pz, g.t) || findJoin(G.pz, g.m, g.t, G.st.loose.filter((o) => o !== g));
+  if (!fits && g.m.length === 1 && e.clientY > trayTop()) {
     // A single piece dropped on the tray flies back into it, where you can see it land.
     const i = g.m[0];
     G.st.loose = G.st.loose.filter((o) => o !== g);
@@ -1080,7 +1102,7 @@ function dropBoardDrag(e) {
     return;
   }
   bd.cv.remove();
-  keepInView(g);
+  if (!fits) keepInView(g);
   settle(g);
 }
 
